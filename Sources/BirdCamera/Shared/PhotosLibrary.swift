@@ -5,7 +5,11 @@ import Photos
 /// Adds pictures to Photos. The app may only add: it can't see what's already in the library.
 enum PhotosLibrary {
     struct Refused: LocalizedError {
-        var errorDescription: String? { "Photos isn't allowed yet. Turn on Bird Camera in System Settings › Privacy & Security › Photos." }
+        #if os(macOS)
+        var errorDescription: String? { "Bird Camera can't add to Photos yet. Allow it in System Settings → Privacy & Security → Photos." }
+        #else
+        var errorDescription: String? { "Bird Camera can't add to Photos yet. Allow it in Settings → Privacy & Security → Photos." }
+        #endif
     }
 
     static func add(_ pictures: [BirdPicture]) async throws {

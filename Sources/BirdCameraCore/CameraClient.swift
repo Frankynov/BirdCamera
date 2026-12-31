@@ -21,10 +21,11 @@ public struct CaptureSession: Decodable, Equatable, Sendable {
 }
 
 public enum CameraError: LocalizedError {
-    case badAddress, badAnswer(Int)
+    case badAddress, badAnswer(Int), tooLarge
     public var errorDescription: String? {
         switch self {
         case .badAddress: "The camera's address isn't valid."
+        case .tooLarge: "The camera sent far more than expected."
         case .badAnswer(let code): "The camera answered with an error (\(code))."
         }
     }
@@ -49,14 +50,18 @@ public final class CameraClient: Sendable {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 900
         session = URLSession(configuration: configuration)
     }
 
-    private func send(_ path: String, method: String = "GET", json: Data? = nil) async throws -> Data {
+    private func send(_ path: String, method: String = "GET", json: Data? = nil, limit: Int64 = 4 << 20) async throws -> Data {
         var request = URLRequest(url: base.appending(path: path))
         request.httpMethod = method
         if let json { request.httpBody = json; request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await session.data(for: request)
+        let caution = Caution(limit: limit), data: Data, response: URLResponse
+        do { (data, response) = try await session.data(for: request, delegate: caution) } catch {
+            throw caution.wentOver ? CameraError.tooLarge : error
+        }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw CameraError.badAnswer(code) }
         if response.expectedContentLength >= 0, response.expectedContentLength != Int64(data.count) {
@@ -95,7 +100,7 @@ public final class CameraClient: Sendable {
         return files.sorted { $0.name < $1.name }
     }
 
-    public func download(_ file: RemoteFile) async throws -> Data { try await send("data/\(file.kind.rawValue)/\(file.name)") }
+    public func download(_ file: RemoteFile) async throws -> Data { try await send("data/\(file.kind.rawValue)/\(file.name)", limit: 512 << 20) }
     public func delete(_ file: RemoteFile) async throws { _ = try await send("data/\(file.kind.rawValue)/\(file.name)", method: "DELETE") }
 
     /// One small picture (320 × 180). The answer is wrapped in a stream header, so cut the JPEG out.
@@ -105,4 +110,26 @@ public final class CameraClient: Sendable {
               start.lowerBound < end.lowerBound else { throw URLError(.cannotDecodeContentData) }
         return data[start.lowerBound..<end.upperBound]
     }
+}
+
+/// Nothing proves that whoever answers is the camera. So: never let it send us to another address, and never take more than expected.
+final class Caution: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let limit: Int64
+    private let lock = NSLock()
+    private var over = false, watch: NSKeyValueObservation?
+    var wentOver: Bool { lock.withLock { over } }
+
+    init(limit: Int64) { self.limit = limit }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let watch = task.observe(\.countOfBytesReceived) { [weak self, limit] task, _ in
+            guard max(task.countOfBytesReceived, task.countOfBytesExpectedToReceive) > limit, let self else { return }
+            lock.withLock { self.over = true }
+            task.cancel()
+        }
+        lock.withLock { self.watch = watch }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
 }

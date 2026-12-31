@@ -20,6 +20,7 @@ import SwiftUI
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.register()
         model.begin()
+        _ = AppUpdater.shared
     }
     func applicationDidChangeOcclusionState(_ notification: Notification) {
         model.setVisible(NSApp.occlusionState.contains(.visible))
@@ -32,9 +33,25 @@ struct CameraCommands: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) {
+            if AppUpdater.shared.isAvailable { Button("Check for Updates…") { AppUpdater.shared.checkForUpdates() } }
+        }
         CommandGroup(after: .newItem) {
-            Button("Open Picture") { model.openSelection() }.keyboardShortcut("o").disabled(model.selection.isEmpty)
-            Button("Save to Photos") { model.saveToPhotos(model.selection) }.keyboardShortcut("s").disabled(model.selection.isEmpty)
+            Button { model.openSelection() } label: { Label("Open Picture", systemImage: "eye") }.keyboardShortcut("o").disabled(model.selection.isEmpty)
+            Button { model.saveToPhotos(model.selection) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
+                .keyboardShortcut("s").disabled(model.areSaved(model.selection))
+            Divider()
+            Button { NSWorkspace.shared.activateFileViewerSelecting(Array(model.selection)) } label: { Label("Show in Finder", systemImage: "folder") }
+                .disabled(model.selection.isEmpty)
+            Button { NSWorkspace.shared.open(model.folder.url) } label: { Label("Open Picture Folder", systemImage: "folder") }.disabled(!model.folder.isAvailable)
+            Divider()
+            Button { model.trash(model.selection) } label: { Label("Move to Trash", systemImage: "trash") }
+                .keyboardShortcut(.delete).disabled(model.selection.isEmpty)
+        }
+        CommandGroup(before: .toolbar) {
+            Button { model.toggleLive() } label: { Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye") }
+                .keyboardShortcut("l").disabled(model.link != .online)
+            Divider()
         }
         CommandMenu("Camera") {
             Button("Capture Photos") { model.start(.photo) }.keyboardShortcut("1").disabled(model.link != .online || model.session?.capture == .photo)
@@ -42,7 +59,8 @@ struct CameraCommands: Commands {
             Button("Capture a Timelapse") { model.start(.timelapse) }.keyboardShortcut("3").disabled(model.link != .online || model.session?.capture == .timelapse)
             Button("Stop Capture") { model.stop() }.keyboardShortcut(".").disabled(!model.isCapturing)
             Divider()
-            Button(model.isLive ? "Hide Live View" : "Show Live View") { model.toggleLive() }.keyboardShortcut("l").disabled(model.link != .online)
+            Button("Adjust") { model.showsSettings = true }.keyboardShortcut("j").disabled(model.link != .online)
+            Divider()
             Button("Find Camera…") { model.findsCamera = true }
             Button("Check Now") { model.checkNow() }.keyboardShortcut("r")
         }

@@ -4,8 +4,10 @@ import SwiftUI
 
 struct PhoneView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var selecting = false
     @State private var confirmsDelete = false
+    @Environment(\.horizontalSizeClass) private var windowWidth
 
     var body: some View {
         @Bindable var model = model
@@ -14,7 +16,7 @@ struct PhoneView: View {
                 if model.isLive { LivePicture() }
                 if model.days.isEmpty { EmptyPictures() } else { grid }
             }
-            .navigationTitle("Bird Camera")
+            .navigationTitle("Pictures")
             .navigationSubtitle(model.shortStatus)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
@@ -22,7 +24,6 @@ struct PhoneView: View {
         }
         .quickLookPreview($model.preview, in: model.pictures.map(\.url))
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
-        .sheet(isPresented: $model.showsSettings) { SettingsSheet().environment(model) }
         .confirmationDialog("Delete from this device?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button(model.selection.count == 1 ? "Delete 1 Picture" : "Delete \(model.selection.count) Pictures", role: .destructive) {
                 model.trash(model.selection)
@@ -34,6 +35,7 @@ struct PhoneView: View {
     private func endSelecting() { selecting = false; model.selection = [] }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        @Bindable var model = model
         if selecting {
             ToolbarItem(placement: .topBarTrailing) { Button("Done", role: .confirm) { endSelecting() } }
             ToolbarItem(placement: .bottomBar) {
@@ -51,21 +53,23 @@ struct PhoneView: View {
             }
         } else {
             ToolbarItem(placement: .topBarLeading) {
-                Button { selecting = true } label: { Label("Select", systemImage: "checkmark.circle") }.disabled(model.days.isEmpty)
+                Button("Select") { selecting = true }.disabled(model.days.isEmpty)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button { withAnimation { model.toggleLive() } } label: {
-                    Label(model.isLive ? "Hide Live View" : "Live View", systemImage: model.isLive ? "eye.slash" : "eye")
+                    Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye")
                 }
                 .disabled(model.link != .online)
                 Button { model.showsSettings = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
+                    // On the iPad, next to the live view rather than over it. The iPhone makes it a sheet.
+                    .popover(isPresented: $model.showsSettings) { SettingsSheet(isPopover: windowWidth == .regular).environment(model).frame(idealWidth: 400, idealHeight: 640) }
             }
         }
     }
 
     private var grid: some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 280), spacing: 10)], alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 300 : 160, maximum: textSize.isAccessibilitySize ? 420 : 280), spacing: 10)], alignment: .leading, spacing: 12) {
                 ForEach(model.days) { day in
                     Section {
                         ForEach(day.pictures) { tile($0) }
@@ -86,13 +90,15 @@ struct PhoneView: View {
 
     private func tile(_ picture: BirdPicture) -> some View {
         PictureTile(picture: picture, isSelected: model.selection.contains(picture.url),
-                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent)) { model.saveToPhotos([picture.url]) }
+                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent), isSelecting: selecting) { model.saveToPhotos([picture.url]) }
             .onTapGesture {
                 if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url }
             }
+            .accessibilityAction(named: "Delete") { model.selection = [picture.url]; confirmsDelete = true }
             .contextMenu {
-                Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
-                    .disabled(model.savedToPhotos.contains(picture.url.lastPathComponent))
+                if !model.areSaved([picture.url]) {
+                    Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
+                }
                 ShareLink(item: picture.url)
                 Divider()
                 Button(role: .destructive) { model.selection = [picture.url]; confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
@@ -112,6 +118,7 @@ struct PhoneView: View {
             .buttonStyle(.glassProminent).tint(model.isCapturing ? .red : .accentColor)
             .disabled(model.link != .online || model.changingCapture)
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)  // as the system does for its own bars: beyond, it hides the pictures
         .padding(.horizontal, 16).padding(.bottom, 8)
         .sensoryFeedback(.impact, trigger: model.isCapturing)
     }
@@ -119,6 +126,9 @@ struct PhoneView: View {
 
 struct LivePicture: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.horizontalSizeClass) private var width
+    /// On the iPad, the picture makes room for the Adjust panel: they are used together.
+    private var isBesidePanel: Bool { model.showsSettings && width == .regular }
 
     var body: some View {
         Rectangle().fill(.black)
@@ -126,8 +136,12 @@ struct LivePicture: View {
             .overlay {
                 if let image = model.liveImage { Image(platform: image).resizable().interpolation(.high).scaledToFit() } else { ProgressView().tint(.white) }
             }
-            .frame(maxWidth: .infinity, maxHeight: 420).background(.black, ignoresSafeAreaEdges: .horizontal)
-            .accessibilityLabel("Live view")
+            .overlay { if model.livePaused { LivePaused() } }
+            .frame(maxWidth: 740)
+            .padding(.trailing, isBesidePanel ? 410 : 0)
+            .frame(maxWidth: .infinity).fixedSize(horizontal: false, vertical: true).background(.black, ignoresSafeAreaEdges: .horizontal)
+            .animation(.snappy, value: isBesidePanel)
+            .accessibilityElement(children: .contain).accessibilityLabel("Live view")
     }
 }
 
@@ -135,11 +149,12 @@ struct LivePicture: View {
 struct SettingsSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// The size of the window, not of the panel.
+    let isPopover: Bool
     @AppStorage("address") private var address = ""
     @AppStorage("deleteFromCamera") private var deleteFromCamera = false
     @AppStorage("resume") private var resume = true
     @State private var draft = ""
-    @State private var finding = false
 
     var body: some View {
         NavigationStack {
@@ -154,17 +169,18 @@ struct SettingsSheet: View {
                     TextField("mynaturewatchcamera.local", text: $draft)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
                         .onSubmit(apply)
-                    Button("Find Camera…") { finding = true }
+                    NavigationLink("Find Camera") { FindCamera(isPage: true) }
                 }
             }
             .navigationTitle("Adjust").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
+        // Next to the live view, the glass of the panel would be over black: too dark to read.
+        .presentationBackground { if isPopover { Color(.systemGroupedBackground) } else { Rectangle().fill(.regularMaterial) } }
         .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         .onAppear { draft = address }
         .onChange(of: address) { draft = address }
-        .sheet(isPresented: $finding) { FindCamera().environment(model) }
         .onDisappear(perform: apply)
     }
 

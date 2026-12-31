@@ -3,11 +3,11 @@ import Foundation
 /// The camera names its files after the time they were taken: 2026-12-31-09-26-36.jpg
 /// That time is always UTC, whatever the time zone set on the Pi (utcfromtimestamp in its ChangeDetector.py).
 public enum PictureName {
-    public static func isFromCamera(_ name: String) -> Bool { name.wholeMatch(of: #/\d{4}(-\d\d){5}\.(jpg|mp4)/#) != nil }
+    public static func isFromCamera(_ name: String) -> Bool { name.wholeMatch(of: #/[0-9]{4}(-[0-9]{2}){5}\.(jpg|mp4)/#) != nil }
 
     /// Also accepts the "_2" added when two different pictures have the same name.
     public static func date(_ name: String) -> Date? {
-        guard let m = name.wholeMatch(of: #/(\d{4})-(\d\d)-(\d\d)-(\d\d)-(\d\d)-(\d\d)(_\d+)?\.(jpg|mp4)/#) else { return nil }
+        guard let m = name.wholeMatch(of: #/([0-9]{4})-([0-9]{2})-([0-9]{2})-([0-9]{2})-([0-9]{2})-([0-9]{2})(_[0-9]+)?\.(jpg|mp4)/#) else { return nil }
         let parts = DateComponents(timeZone: .gmt, year: Int(m.1), month: Int(m.2), day: Int(m.3), hour: Int(m.4), minute: Int(m.5), second: Int(m.6))
         return Calendar.current.date(from: parts)
     }

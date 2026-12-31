@@ -37,8 +37,12 @@ struct PictureTile: View {
     let picture: BirdPicture
     let isSelected: Bool
     let isSaved: Bool
+    var isSelecting = false
     let save: () -> Void
     @State private var hovering = false
+    /// Grows with the text size, within what the picture can hold.
+    @ScaledMetric(relativeTo: .body) private var scaled = 28.0
+    private var badge: Double { min(scaled, 52) }
     /// No pointer to hover with: the button is always there, with room for a finger.
     #if os(macOS)
     private static let touch = false
@@ -63,11 +67,15 @@ struct PictureTile: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if hovering || isSaved || Self.touch {
+                    if isSelecting {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle").font(.title2)
+                            .foregroundStyle(.white, isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.white))
+                            .background(.black.opacity(0.35), in: .circle).padding(8)
+                    } else if hovering || isSaved || Self.touch {
                         Button(action: save) {
-                            Image(systemName: isSaved ? "checkmark" : "square.and.arrow.down").font(.callout.weight(.semibold))
-                                .foregroundStyle(.white).frame(width: 28, height: 28)
-                                .background(isSaved ? AnyShapeStyle(.green) : AnyShapeStyle(.black.opacity(0.6)), in: .circle)
+                            Image(systemName: isSaved ? "checkmark" : "square.and.arrow.down").font(.system(size: badge * 0.46, weight: .semibold))
+                                .foregroundStyle(.white).frame(width: badge, height: badge)
+                                .background(.black.opacity(0.6), in: .circle)  // white on green would be too faint
                                 .padding(Self.touch ? 8 : 6)
                                 .contentShape(.rect)
                         }
@@ -79,12 +87,13 @@ struct PictureTile: View {
                 .padding(3)
                 .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.accentColor, lineWidth: 3).opacity(isSelected ? 1 : 0) }
             Text(picture.date, format: .dateTime.hour().minute().second())
-                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
         }
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("\(picture.isVideo ? "Video" : "Photo"), \(picture.date.formatted())"))
+        .accessibilityValue(isSaved ? Text("Saved to Photos") : Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Save to Photos", save)
         .task(id: picture.url) { image = await Thumbnails.load(picture) }

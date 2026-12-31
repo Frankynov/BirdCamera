@@ -1,5 +1,25 @@
 # What's new
 
+## 2026-12-31 13:09 · 0.5.0
+- The live view now pauses after three minutes to save the camera's battery, with a button to continue.
+- Security: the app ignores a device that tries to send it elsewhere, or that sends far too much.
+
+### Mac
+- Bird Camera now works on macOS 14 Sonoma and later, on Apple and Intel Macs.
+- The app now updates itself. Check for Updates… is in the Bird Camera menu.
+- Move through the pictures with the arrow keys, select several with Shift, and undo Move to Trash with ⌘Z.
+- Problems now show at the top of the window.
+- The app now runs in the macOS sandbox. If your pictures are in a folder outside Pictures, choose it once more in Settings.
+
+### iPhone
+- On the iPad, the Adjust panel opens next to the live view instead of covering it.
+- Selecting pictures shows a tick, and a tap anywhere on a picture selects it.
+- The largest text sizes now fit.
+
+## Mac
+- Bird Camera now works on macOS 14 Sonoma and later, on Apple and Intel Macs.
+- The app now updates itself. Check for Updates… is in the Bird Camera menu.
+
 ## 2026-12-31 11:58 · 0.4.0
 - New Find Camera screen: it searches your home network and lists the cameras it finds. Choose yours to connect.
 

@@ -1,4 +1,5 @@
 .build/
+dist/
 build/
 sd-card/
 from-pi/

@@ -21,10 +21,16 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     private(set) var days: [PictureDay] = []
     private(set) var collecting = false
     private(set) var lastCollected: Date?
-    private(set) var problem: String?
+    private(set) var problem: String? {
+        didSet { if let problem, problem != oldValue { AccessibilityNotification.Announcement(problem).post() } }
+    }
     private(set) var changingCapture = false
     private(set) var liveImage: PlatformImage?
     private(set) var isLive = false
+    /// After three minutes: the last picture stays, with a button to go on.
+    private(set) var livePaused = false
+    /// False until the folder has been read once.
+    private(set) var hasLoaded = false
     /// What the camera is set to; nil until it has been asked.
     private(set) var settings: CameraSettings?
     private(set) var savedToPhotos = Set(Settings.savedToPhotos)
@@ -34,6 +40,9 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     var showsSettings = false
     var findsCamera = false
 
+    #if os(macOS)
+    @ObservationIgnored weak var undoManager: UndoManager?
+    #endif
     @ObservationIgnored private var camera: CameraClient?
     @ObservationIgnored private var collector = Collector()
     @ObservationIgnored private var loop: Task<Void, Never>?
@@ -75,6 +84,9 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     }
 
     func begin() {
+        #if os(macOS)
+        Settings.openFolder()
+        #endif
         if Settings.folder == Settings.defaultFolder {
             try? FileManager.default.createDirectory(atPath: Settings.folder, withIntermediateDirectories: true)
         }
@@ -189,6 +201,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         Task {
             let days = await Task.detached { folder.days() }.value
             self.days = days
+            hasLoaded = true
             selection.formIntersection(pictures.map(\.url))
         }
     }
@@ -261,9 +274,13 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 
     func toggleLive() { isLive ? stopLive() : startLive() }
 
+    func continueLive() { startLive() }
+
     private func startLive() {
         guard let camera else { return }
+        liveLoop?.cancel()
         isLive = true
+        livePaused = false
         liveLoop = Task {
             let end = Date.now.addingTimeInterval(180)
             var failures = 0
@@ -276,7 +293,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
                 } catch { failures += 1 }
                 try? await Task.sleep(for: .seconds(1))
             }
-            if !Task.isCancelled { stopLive() }
+            guard !Task.isCancelled else { return }
+            if failures < 3 { livePaused = true } else { stopLive(); problem = "The live view stopped because the camera didn't answer." }
         }
     }
 
@@ -284,10 +302,14 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         liveLoop?.cancel()
         liveLoop = nil
         isLive = false
+        livePaused = false
         liveImage = nil
     }
 
     // MARK: Pictures on the Mac
+
+    /// Also true when nothing is chosen: either way there's nothing to save.
+    func areSaved(_ urls: Set<URL>) -> Bool { urls.allSatisfy { savedToPhotos.contains($0.lastPathComponent) } }
 
     func saveToPhotos(_ urls: Set<URL>) {
         let chosen = pictures.filter { urls.contains($0.url) && !savedToPhotos.contains($0.url.lastPathComponent) }
@@ -311,6 +333,9 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
                 if let error { self.problem = "Couldn't move to the Trash: \(error.localizedDescription)" }
                 forget(Array(moved.keys))
                 self.reload()
+                guard !moved.isEmpty else { return }
+                self.undoManager?.registerUndo(withTarget: self) { model in MainActor.assumeIsolated { model.putBack(moved) } }
+                self.undoManager?.setActionName("Move to Trash")
             }
         }
         #else
@@ -321,10 +346,39 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     }
 }
 
+#if os(macOS)
+extension AppModel {
+    /// Undo of Move to Trash.
+    private func putBack(_ moved: [URL: URL]) {
+        do {
+            for (original, inTrash) in moved { try FileManager.default.moveItem(at: inTrash, to: original) }
+            Settings.removedHere.subtract(moved.keys.map(\.lastPathComponent))
+        } catch { problem = "Couldn't put back every picture. The others are still in the Trash." }
+        reload()
+    }
+}
+#endif
+
 enum Settings {
     #if os(macOS)
-    static let defaultFolder = URL.picturesDirectory.appending(path: "Bird Camera").path
+    static let defaultFolder = URL.picturesDirectory.resolvingSymlinksInPath().appending(path: "Bird Camera").path
     static var folder: String { store.string(forKey: "folder") ?? defaultFolder }
+
+    /// macOS only lets the app into a folder outside Pictures if it was chosen here: the bookmark keeps that permission.
+    static func choose(folder url: URL) {
+        store.set(try? url.bookmarkData(options: .withSecurityScope), forKey: "folderBookmark")
+        store.set(url.path, forKey: "folder")
+        openFolder()
+    }
+
+    static func openFolder() {
+        var isStale = false
+        guard let data = store.data(forKey: "folderBookmark"),
+              let url = try? URL(resolvingBookmarkData: data, options: .withSecurityScope, bookmarkDataIsStale: &isStale),
+              url.startAccessingSecurityScopedResource() else { return }
+        store.set(url.path, forKey: "folder")
+        if isStale { store.set(try? url.bookmarkData(options: .withSecurityScope), forKey: "folderBookmark") }
+    }
     private static let deletesByDefault = true
     #else
     /// Shown in the Files app. Never stored: iOS changes the path at each installation.

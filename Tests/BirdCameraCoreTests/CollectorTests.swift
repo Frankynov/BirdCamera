@@ -173,4 +173,19 @@ final class FakeCamera: URLProtocol {
         #expect(CaptureSession(mode: "inactive", timeStarted: nil).hasJustBooted)
         #expect(!CaptureSession(mode: "inactive", timeStarted: 5).hasJustBooted)
     }
+
+    @Test func arrowKeysFollowTheRowsOfEachDay() {
+        let u = (0..<6).map { URL(filePath: "/p/\($0)") }
+        func day(_ n: Double, _ urls: ArraySlice<URL>) -> PictureDay {
+            PictureDay(day: Date(timeIntervalSince1970: n), pictures: urls.map { BirdPicture(url: $0, date: .now) })
+        }
+        let days = [day(2, u[0..<4]), day(1, u[4..<6])]  // rows of 3: 0 1 2 / 3 / 4 5
+        #expect(GridMove.right.from(nil, in: days, columns: 3) == u[0])
+        #expect(GridMove.down.from(u[2], in: days, columns: 3) == u[3])
+        #expect(GridMove.down.from(u[3], in: days, columns: 3) == u[4])
+        #expect(GridMove.up.from(u[5], in: days, columns: 3) == u[3])
+        #expect(GridMove.left.from(u[4], in: days, columns: 3) == u[3])
+        #expect(GridMove.right.from(u[5], in: days, columns: 3) == u[5])
+        #expect(GridMove.up.from(nil, in: [], columns: 0) == nil)
+    }
 }

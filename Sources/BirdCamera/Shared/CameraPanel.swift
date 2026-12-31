@@ -88,10 +88,24 @@ private extension View {
         #if os(macOS)
         pickerStyle(.segmented)
         #else
-        LabeledContent(title) { pickerStyle(.segmented).labelsHidden().fixedSize() }
+        modifier(Segments(title: title))
         #endif
     }
 }
+
+#if os(iOS)
+/// At the largest text sizes the segments no longer fit next to their label: a menu does.
+private struct Segments: ViewModifier {
+    let title: LocalizedStringKey
+    @Environment(\.dynamicTypeSize) private var size
+
+    func body(content: Content) -> some View {
+        if size.isAccessibilitySize { content.pickerStyle(.menu) } else {
+            LabeledContent(title) { content.pickerStyle(.segmented).labelsHidden().fixedSize() }
+        }
+    }
+}
+#endif
 
 private func captureInterval(_ seconds: Int) -> String {
     Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))

@@ -10,11 +10,13 @@ A native Mac, iPhone and iPad app for the [My Naturewatch Camera](https://mynatu
 
 **[Download the latest release](https://github.com/Frankynov/BirdCamera/releases/latest)**.
 
-You need macOS 26 or later, on a Mac with an Apple or Intel chip, and a camera running [My Naturewatch Camera Server](https://github.com/interactionresearchstudio/NaturewatchCameraServer) 1.7.
+You need macOS 14 or later, on a Mac with an Apple or Intel chip, and a camera running [My Naturewatch Camera Server](https://github.com/interactionresearchstudio/NaturewatchCameraServer) 1.7.
 
 Unzip, drag **Bird Camera** to Applications and open it. macOS asks whether it may find devices on your local network: allow it, or the app can't reach the camera.
 
-The iPhone and iPad app has to be [built from source](#building-from-source).
+The app updates itself with the new releases published here. **Check for Updates…** is in the Bird Camera menu.
+
+The iPhone and iPad app needs iOS 26 or later, and has to be [built from source](#building-from-source).
 
 ## Features
 
@@ -40,7 +42,7 @@ The birds in these screenshots are drawings.
 
 If you use both the Mac and the iPhone, the Mac empties the camera and the iPhone only takes copies. You can change this in each app's settings.
 
-The app talks only to your camera, over your own network.
+The app talks only to your camera, over your own network, and to GitHub to look for updates (Mac only).
 
 ## Building from source
 
@@ -51,6 +53,8 @@ You need Xcode 26 or later.
 ./build.sh universal   # the same, for Apple and Intel chips
 swift test
 ```
+
+A copy you build yourself doesn't check for updates.
 
 The iPhone and iPad app is in `iOS/`: open `BirdCameraMobile.xcodeproj` and choose your own development team.
 
@@ -66,6 +70,8 @@ Then set the camera address to `localhost:8099` in the app's settings.
 ## Credits
 
 The camera and its software are the work of [My Naturewatch](https://mynaturewatch.net), a project by the Interaction Research Studio and the Design Products Programme at the Royal College of Art: [NaturewatchCameraServer](https://github.com/interactionresearchstudio/NaturewatchCameraServer) (GPL-3.0). Bird Camera is an independent companion app. It is not part of that project and contains none of its code.
+
+Updates use [Sparkle](https://sparkle-project.org).
 
 ## License
 

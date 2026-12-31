@@ -5,6 +5,8 @@ import SwiftUI
 struct FindCamera: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
+    /// Pushed inside the iPhone's Adjust sheet, rather than a sheet over a sheet.
+    var isPage = false
     @State private var cameras: [FoundCamera] = []
     @State private var progress = 0.0
     @State private var scanning = true
@@ -26,19 +28,23 @@ struct FindCamera: View {
         .frame(width: 420)
         .task(id: round) { await scan() }
         #else
-        NavigationStack {
-            content
-                .navigationTitle("Find Camera").navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
-                    ToolbarItem(placement: .primaryAction) {
-                        Button { round += 1 } label: { Label("Search Again", systemImage: "arrow.clockwise") }.disabled(scanning)
-                    }
-                }
-        }
-        .task(id: round) { await scan() }
+        Group { if isPage { page } else { NavigationStack { page } } }
+            .task(id: round) { await scan() }
         #endif
     }
+
+    #if os(iOS)
+    private var page: some View {
+        content
+            .navigationTitle("Find Camera").navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if !isPage { ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { round += 1 } label: { Label("Search Again", systemImage: "arrow.clockwise") }.disabled(scanning)
+                }
+            }
+    }
+    #endif
 
     @ViewBuilder private var content: some View {
         if cameras.isEmpty, !scanning {

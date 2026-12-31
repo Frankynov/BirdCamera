@@ -25,7 +25,7 @@ struct SettingsView: View {
             Section("Pictures") {
                 LabeledContent("Folder") {
                     HStack {
-                        Text((folder as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle).help(folder)
+                        Text(folder.replacingOccurrences(of: "/Users/\(NSUserName())/", with: "~/")).lineLimit(1).truncationMode(.middle).help(folder)
                         Button("Choose…") { choosing = true }
                     }
                 }
@@ -43,7 +43,7 @@ struct SettingsView: View {
         .onDisappear(perform: apply)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
             guard case .success(let url) = result else { return }
-            folder = url.path
+            Settings.choose(folder: url)
             model.reload()
             model.reconnect()
         }

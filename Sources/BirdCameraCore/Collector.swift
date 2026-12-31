@@ -5,7 +5,7 @@ public enum CollectError: LocalizedError {
     case folderMissing, copyDiffers
     public var errorDescription: String? {
         switch self {
-        case .folderMissing: "The picture folder isn't available. If it's on the NAS, connect to it first."
+        case .folderMissing: "The picture folder isn't available. If it's on a network drive, connect to it first. Otherwise, choose it again in Settings."
         case .copyDiffers: "A copy didn't match the original, so the picture stays on the camera."
         }
     }
@@ -21,6 +21,8 @@ public actor Collector {
     private var firstSeen: [RemoteFile: Date] = [:]
     private var done: Set<RemoteFile> = []
     private var attempts: [RemoteFile: Int] = [:]
+    /// Too large to be a picture or a clip: never asked for again.
+    private var refused: Set<RemoteFile> = []
     /// The camera lists a picture while it's still writing it and its thumbnail.
     private let settleTime: TimeInterval
 
@@ -38,6 +40,7 @@ public actor Collector {
         var result = Result()
         for file in files {
             try Task.checkCancellation()
+            if refused.contains(file) { continue }
             // Pictures stay on the camera and this one is here: a copy only gets its name once verified, so don't ask about it.
             if !deleteFromCamera, Self.isStored(file.name, in: folder) { continue }
             if firstSeen[file] == nil { firstSeen[file] = now }
@@ -45,7 +48,7 @@ public actor Collector {
             if !done.contains(file) {
                 let data: Data
                 // Gone since the list was made: another device has just collected it.
-                do { data = try await camera.download(file) } catch CameraError.badAnswer(404) { continue }
+                do { data = try await camera.download(file) } catch CameraError.badAnswer(404) { continue } catch CameraError.tooLarge { refused.insert(file); continue }
                 guard Self.isComplete(data, name: file.name) else { result.waiting += 1; continue }
                 try Self.store(data, name: file.name, in: folder)
                 done.insert(file)
@@ -69,7 +72,9 @@ public actor Collector {
         let files = FileManager.default, wanted = SHA256.hash(data: data)
         let part = folder.url.appending(path: ".\(name).part")
         defer { try? files.removeItem(at: part) }
-        try data.write(to: part)
+        // In a shared folder, someone could have left a link of that name, leading to another file.
+        try? files.removeItem(at: part)
+        try data.write(to: part, options: .withoutOverwriting)
         let handle = try FileHandle(forUpdating: part)
         try handle.synchronize()
         _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)

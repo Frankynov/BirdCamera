@@ -83,18 +83,12 @@ public struct NetworkScan: Sendable {
         defer { session.invalidateAndCancel() }
         let suffix = port == 80 ? "" : ":\(port)"
         guard let url = URL(string: "http://\(host)\(suffix)/api/session"),
-              let (data, response) = try? await session.data(for: URLRequest(url: url), delegate: NoRedirect()),
+              let (data, response) = try? await session.data(for: URLRequest(url: url), delegate: Caution(limit: 64 << 10)),
               (response as? HTTPURLResponse)?.statusCode == 200,
               let answer = try? JSONDecoder().decode(CaptureSession.self, from: data),
               answer.mode == "inactive" || answer.capture != nil else { return nil }
         let name = await Task.detached { Self.localName(of: host) }.value
         return FoundCamera(address: (name ?? host) + suffix, ip: host, capture: answer.capture)
-    }
-
-    /// Other devices send their visitors to a secure page, or to the internet.
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate {
-        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                        newRequest request: URLRequest) async -> URLRequest? { nil }
     }
 
     /// The usual name of these cameras, if it leads to this one. Networks rarely tell a name from a number, so ask the other way round.
