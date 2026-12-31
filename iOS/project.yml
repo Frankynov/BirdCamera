@@ -1,0 +1,62 @@
+# Bird Camera for iPhone and iPad, around the BirdCameraCore package in the parent folder.
+#   cd iOS && xcodegen generate && open BirdCameraMobile.xcodeproj
+# Not called BirdCamera: that is the Mac app's name in the package, and Xcode would build that one.
+name: BirdCameraMobile
+options:
+  bundleIdPrefix: be.fgilbert
+  deploymentTarget: { iOS: "26.0" }
+  createIntermediateGroups: true
+  developmentLanguage: en
+settings:
+  base:
+    DEVELOPMENT_TEAM: ADA74ZS6AG
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.4.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_PREVIEWS: NO
+    # Pinned to the Team ID: the certificate name has an accent that breaks the default requirement.
+    OTHER_CODE_SIGN_FLAGS: "--requirements '=designated => anchor apple generic and identifier \"$(PRODUCT_BUNDLE_IDENTIFIER)\" and certificate leaf[subject.OU] = ADA74ZS6AG and certificate 1[field.1.2.840.113635.100.6.2.1] exists'"
+schemes:
+  BirdCameraMobile:
+    build: { targets: { BirdCameraMobile: all } }
+    archive: { config: Release }
+packages:
+  BirdCamera: { path: .. }
+targets:
+  BirdCameraMobile:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../Sources/BirdCamera/Shared
+        name: Shared
+      - path: Assets.xcassets
+      - path: ../Resources/AppIcon.icon
+        buildPhase: resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Bird Camera
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        # The pictures show in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UILaunchScreen: { UIColorName: Launch }
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSLocalNetworkUsageDescription: Bird Camera talks to your camera over your home network.
+        NSPhotoLibraryAddUsageDescription: Bird Camera adds the pictures you choose to your Photos library.
+        # The camera only speaks plain HTTP, on the home network.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+    dependencies:
+      - { package: BirdCamera, product: BirdCameraCore }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: be.fgilbert.birdcamera
+        PRODUCT_NAME: Bird Camera
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

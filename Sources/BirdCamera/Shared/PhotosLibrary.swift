@@ -1,0 +1,21 @@
+import BirdCameraCore
+import Foundation
+import Photos
+
+/// Adds pictures to Photos. The app may only add: it can't see what's already in the library.
+enum PhotosLibrary {
+    struct Refused: LocalizedError {
+        var errorDescription: String? { "Photos isn't allowed yet. Turn on Bird Camera in System Settings › Privacy & Security › Photos." }
+    }
+
+    static func add(_ pictures: [BirdPicture]) async throws {
+        guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw Refused() }
+        try await PHPhotoLibrary.shared().performChanges {
+            for picture in pictures {
+                let request = PHAssetCreationRequest.forAsset()
+                request.creationDate = picture.date  // the camera writes no date inside its files
+                request.addResource(with: picture.isVideo ? .video : .photo, fileURL: picture.url, options: nil)
+            }
+        }
+    }
+}

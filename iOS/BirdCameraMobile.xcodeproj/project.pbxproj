@@ -1,0 +1,428 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		3F0876934D60D4935B10F268 /* PhotosLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */; };
+		407329DC9280B0FD297AD8B5 /* BirdCameraMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096D76619183F901EA556278 /* BirdCameraMobileApp.swift */; };
+		512FFB310D72C1100BF002F1 /* BirdCameraCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5ADA788BCD8B65CE66809D48 /* BirdCameraCore */; };
+		581B6E86686FB87FC47C256A /* EmptyPictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FAD215FF75A73CBD68D09A /* EmptyPictures.swift */; };
+		5C502F399FA04EE7E4C4ABD2 /* PhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C345EC6831510432AFD1CDD /* PhoneView.swift */; };
+		A595D97AED49B476E5CEAEB1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 380BD6FFCBB09479E54CB558 /* Assets.xcassets */; };
+		A9AC81786AD97216B1D0CC4B /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E3E123BEDC95FAA433F803 /* Thumbnails.swift */; };
+		CD39D04BE85AE1C65A5B62CB /* FindCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1627AAB611EB13DB1CB9066 /* FindCamera.swift */; };
+		D39C0401D83BB92167A4721F /* CameraPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C754A0E55252452623C3FF /* CameraPanel.swift */; };
+		FA865B16CBD4045D1688DB0A /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB84BE2228A38538FC8B9993 /* AppModel.swift */; };
+		FB622B0544A2855D15DCCF72 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AE883C07A1F196148995EDDB /* AppIcon.icon */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		096D76619183F901EA556278 /* BirdCameraMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdCameraMobileApp.swift; sourceTree = "<group>"; };
+		0C345EC6831510432AFD1CDD /* PhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneView.swift; sourceTree = "<group>"; };
+		380BD6FFCBB09479E54CB558 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		39E3E123BEDC95FAA433F803 /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
+		8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosLibrary.swift; sourceTree = "<group>"; };
+		A0F697BB13DDF5BA4469F0C6 /* BirdCameraMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BirdCameraMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB84BE2228A38538FC8B9993 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
+		AE883C07A1F196148995EDDB /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = wrapper.icon; path = AppIcon.icon; sourceTree = "<group>"; };
+		B1627AAB611EB13DB1CB9066 /* FindCamera.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindCamera.swift; sourceTree = "<group>"; };
+		E8FAD215FF75A73CBD68D09A /* EmptyPictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmptyPictures.swift; sourceTree = "<group>"; };
+		F1C754A0E55252452623C3FF /* CameraPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraPanel.swift; sourceTree = "<group>"; };
+		FAD1D0E2A938333543F0BC39 /* BirdCamera */ = {isa = PBXFileReference; lastKnownFileType = folder; name = BirdCamera; path = ..; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		51FBEBA6497CCCA8F7A03BCC /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				512FFB310D72C1100BF002F1 /* BirdCameraCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		13597C5C7CCD4286A5389C99 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				096D76619183F901EA556278 /* BirdCameraMobileApp.swift */,
+				0C345EC6831510432AFD1CDD /* PhoneView.swift */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		5447D8DEAE512B1722944E5A /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				AE883C07A1F196148995EDDB /* AppIcon.icon */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		5FBC72431AB34554878573BB /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				FAD1D0E2A938333543F0BC39 /* BirdCamera */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		7C0A104E8A69674BD86D845D = {
+			isa = PBXGroup;
+			children = (
+				380BD6FFCBB09479E54CB558 /* Assets.xcassets */,
+				13597C5C7CCD4286A5389C99 /* App */,
+				C205CA7CF2378BF0371F6409 /* BirdCamera */,
+				5FBC72431AB34554878573BB /* Packages */,
+				9C782640DBF8FB46E5F0FF5D /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		895669CB617D492E9B691A50 /* BirdCamera */ = {
+			isa = PBXGroup;
+			children = (
+				AFE2B495E19DB0EEF0FBE670 /* Shared */,
+			);
+			path = BirdCamera;
+			sourceTree = "<group>";
+		};
+		8F4853252176AF07E53740E2 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				895669CB617D492E9B691A50 /* BirdCamera */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		9C782640DBF8FB46E5F0FF5D /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A0F697BB13DDF5BA4469F0C6 /* BirdCameraMobile.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		AFE2B495E19DB0EEF0FBE670 /* Shared */ = {
+			isa = PBXGroup;
+			children = (
+				AB84BE2228A38538FC8B9993 /* AppModel.swift */,
+				F1C754A0E55252452623C3FF /* CameraPanel.swift */,
+				E8FAD215FF75A73CBD68D09A /* EmptyPictures.swift */,
+				B1627AAB611EB13DB1CB9066 /* FindCamera.swift */,
+				8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */,
+				39E3E123BEDC95FAA433F803 /* Thumbnails.swift */,
+			);
+			name = Shared;
+			path = Shared;
+			sourceTree = "<group>";
+		};
+		C205CA7CF2378BF0371F6409 /* BirdCamera */ = {
+			isa = PBXGroup;
+			children = (
+				5447D8DEAE512B1722944E5A /* Resources */,
+				8F4853252176AF07E53740E2 /* Sources */,
+			);
+			name = BirdCamera;
+			path = ..;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7B34B276C36EC732CFC0CA4F /* BirdCameraMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F5D6DE46C705C6EBE780AE99 /* Build configuration list for PBXNativeTarget "BirdCameraMobile" */;
+			buildPhases = (
+				9F6AE17FF00D87A0C4666D7B /* Sources */,
+				6D7D619C348171C8C94F2B85 /* Resources */,
+				51FBEBA6497CCCA8F7A03BCC /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = BirdCameraMobile;
+			packageProductDependencies = (
+				5ADA788BCD8B65CE66809D48 /* BirdCameraCore */,
+			);
+			productName = BirdCameraMobile;
+			productReference = A0F697BB13DDF5BA4469F0C6 /* BirdCameraMobile.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		157AA8FBA3A30FCFF6F7C449 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					7B34B276C36EC732CFC0CA4F = {
+						DevelopmentTeam = ADA74ZS6AG;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = A6819ED8D4E8F3E5EE00195C /* Build configuration list for PBXProject "BirdCameraMobile" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 7C0A104E8A69674BD86D845D;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				D5A99A4208A343C3887AEE2D /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9C782640DBF8FB46E5F0FF5D /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7B34B276C36EC732CFC0CA4F /* BirdCameraMobile */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		6D7D619C348171C8C94F2B85 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FB622B0544A2855D15DCCF72 /* AppIcon.icon in Resources */,
+				A595D97AED49B476E5CEAEB1 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9F6AE17FF00D87A0C4666D7B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FA865B16CBD4045D1688DB0A /* AppModel.swift in Sources */,
+				407329DC9280B0FD297AD8B5 /* BirdCameraMobileApp.swift in Sources */,
+				D39C0401D83BB92167A4721F /* CameraPanel.swift in Sources */,
+				581B6E86686FB87FC47C256A /* EmptyPictures.swift in Sources */,
+				CD39D04BE85AE1C65A5B62CB /* FindCamera.swift in Sources */,
+				5C502F399FA04EE7E4C4ABD2 /* PhoneView.swift in Sources */,
+				3F0876934D60D4935B10F268 /* PhotosLibrary.swift in Sources */,
+				A9AC81786AD97216B1D0CC4B /* Thumbnails.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		73B33456BFC15E8DFD199A80 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = be.fgilbert.birdcamera;
+				PRODUCT_NAME = "Bird Camera";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9ABDE77951FAAF357FF77C97 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				INFOPLIST_FILE = Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = be.fgilbert.birdcamera;
+				PRODUCT_NAME = "Bird Camera";
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		D812B611518B16665034A93B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = ADA74ZS6AG;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_PREVIEWS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.4.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				OTHER_CODE_SIGN_FLAGS = "--requirements '=designated => anchor apple generic and identifier \"$(PRODUCT_BUNDLE_IDENTIFIER)\" and certificate leaf[subject.OU] = ADA74ZS6AG and certificate 1[field.1.2.840.113635.100.6.2.1] exists'";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		F335AE1FD3061A4FA95FF90D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = ADA74ZS6AG;
+				ENABLE_PREVIEWS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MARKETING_VERSION = 0.4.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				OTHER_CODE_SIGN_FLAGS = "--requirements '=designated => anchor apple generic and identifier \"$(PRODUCT_BUNDLE_IDENTIFIER)\" and certificate leaf[subject.OU] = ADA74ZS6AG and certificate 1[field.1.2.840.113635.100.6.2.1] exists'";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A6819ED8D4E8F3E5EE00195C /* Build configuration list for PBXProject "BirdCameraMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F335AE1FD3061A4FA95FF90D /* Debug */,
+				D812B611518B16665034A93B /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		F5D6DE46C705C6EBE780AE99 /* Build configuration list for PBXNativeTarget "BirdCameraMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				73B33456BFC15E8DFD199A80 /* Debug */,
+				9ABDE77951FAAF357FF77C97 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		D5A99A4208A343C3887AEE2D /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		5ADA788BCD8B65CE66809D48 /* BirdCameraCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = BirdCameraCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 157AA8FBA3A30FCFF6F7C449 /* Project object */;
+}

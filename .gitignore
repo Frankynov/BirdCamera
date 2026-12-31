@@ -1,0 +1,11 @@
+.build/
+build/
+sd-card/
+from-pi/
+pictures/
+.DS_Store
+xcuserdata/
+# Private: the card backup, the Wi-Fi settings and personal scripts
+wpa-supplicant-original.txt
+copy-card.sh
+collect.py
