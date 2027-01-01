@@ -1,5 +1,10 @@
 # What's new
 
+## 2027-01-01 01:40 · 0.5.1
+
+### iPhone
+- The question before deleting opens next to the picture, and names your iPhone or iPad.
+
 ## 2026-12-31 13:09 · 0.5.0
 - The live view now pauses after three minutes to save the camera's battery, with a button to continue.
 - Security: the app ignores a device that tries to send it elsewhere, or that sends far too much.

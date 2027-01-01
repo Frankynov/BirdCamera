@@ -7,6 +7,8 @@ struct PhoneView: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var selecting = false
     @State private var confirmsDelete = false
+    /// The one picture being deleted from its own menu.
+    @State private var deleting: URL?
     @Environment(\.horizontalSizeClass) private var windowWidth
 
     var body: some View {
@@ -24,12 +26,6 @@ struct PhoneView: View {
         }
         .quickLookPreview($model.preview, in: model.pictures.map(\.url))
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
-        .confirmationDialog("Delete from this device?", isPresented: $confirmsDelete, titleVisibility: .visible) {
-            Button(model.selection.count == 1 ? "Delete 1 Picture" : "Delete \(model.selection.count) Pictures", role: .destructive) {
-                model.trash(model.selection)
-                endSelecting()
-            }
-        } message: { Text("Copies on your Mac or in Photos are not touched.") }
     }
 
     private func endSelecting() { selecting = false; model.selection = [] }
@@ -50,6 +46,7 @@ struct PhoneView: View {
             ToolbarItem(placement: .bottomBar) {
                 Button(role: .destructive) { confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
                     .disabled(model.selection.isEmpty)
+                    .modifier(DeleteDialog(isPresented: $confirmsDelete, urls: model.selection) { endSelecting() })
             }
         } else {
             ToolbarItem(placement: .topBarLeading) {
@@ -94,15 +91,16 @@ struct PhoneView: View {
             .onTapGesture {
                 if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url }
             }
-            .accessibilityAction(named: "Delete") { model.selection = [picture.url]; confirmsDelete = true }
+            .accessibilityAction(named: "Delete") { deleting = picture.url }
             .contextMenu {
                 if !model.areSaved([picture.url]) {
                     Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
                 }
                 ShareLink(item: picture.url)
                 Divider()
-                Button(role: .destructive) { model.selection = [picture.url]; confirmsDelete = true } label: { Label("Delete", systemImage: "trash") }
+                Button(role: .destructive) { deleting = picture.url } label: { Label("Delete", systemImage: "trash") }
             }
+            .modifier(DeleteDialog(isPresented: Binding(get: { deleting == picture.url }, set: { if !$0, deleting == picture.url { deleting = nil } }), urls: [picture.url]))
     }
 
     private var bottomBar: some View {
@@ -121,6 +119,20 @@ struct PhoneView: View {
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)  // as the system does for its own bars: beyond, it hides the pictures
         .padding(.horizontal, 16).padding(.bottom, 8)
         .sensoryFeedback(.impact, trigger: model.isCapturing)
+    }
+}
+
+/// Attached to what was tapped: iOS opens it from there.
+struct DeleteDialog: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var isPresented: Bool
+    let urls: Set<URL>
+    var onDelete: () -> Void = {}
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Delete from this \(UIDevice.current.model)?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button(urls.count == 1 ? "Delete" : "Delete \(urls.count) Items", role: .destructive) { model.trash(urls); onDelete() }
+        } message: { Text("Copies saved to Photos or on other devices stay there.") }
     }
 }
 
@@ -164,7 +176,7 @@ struct SettingsSheet: View {
                 } footer: { Text("Works while this app is open.") }
                 Section {
                     Toggle("Remove pictures from the camera", isOn: $deleteFromCamera)
-                } footer: { Text("Leave this off if your Mac collects the pictures. Otherwise they end up partly here and partly on the Mac.") }
+                } footer: { Text("Leave this off if another device also collects the pictures. Otherwise each one ends up with only some of them.") }
                 Section("Camera Address") {
                     TextField("mynaturewatchcamera.local", text: $draft)
                         .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
