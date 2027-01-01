@@ -47,6 +47,13 @@ public actor Collector {
     /// What was here when the queue was made: those only have to be checked and deleted on the camera.
     private var local: Set<String> = []
     private var deletes = false
+    /// The names to bring into the picture folder; nil for everything. Others come only for someone who opens them,
+    /// into the folder of the opened ones, and never count as collected.
+    private var fetching: Set<String>?
+    /// Begun and then left: the last ones can go on from where they were.
+    private var paused: [RemoteFile] = []
+    /// Deleted on the camera by the collecting.
+    private var gone: Set<RemoteFile> = []
     /// What someone is waiting for, the last asked for first.
     private var wanted: [RemoteFile] = []
     private var incoming: [RemoteFile: Incoming] = [:]
@@ -58,10 +65,12 @@ public actor Collector {
     // MARK: What to collect
 
     /// What the camera has now. While collecting is going on, this changes what comes next.
-    public func offer(_ files: [RemoteFile], into folder: PictureFolder, deleteFromCamera: Bool, now: Date = .now) {
+    public func offer(_ files: [RemoteFile], into folder: PictureFolder, deleteFromCamera: Bool, fetching: Set<String>? = nil, now: Date = .now) {
         let listed = Set(files), here = Set(folder.names())
         local = here
         deletes = deleteFromCamera
+        self.fetching = fetching
+        if let current, !isDesired(current) { transfer?.cancel() }
         firstSeen = firstSeen.filter { listed.contains($0.key) }
         done.formIntersection(listed)
         attempts = attempts.filter { listed.contains($0.key) }
@@ -76,6 +85,7 @@ public actor Collector {
             if refused.contains(file) || file == current { return false }
             // Pictures stay on the camera and this one is here: a copy only gets its name once verified, so don't ask about it.
             if !deleteFromCamera, here.contains(file.name) { return false }
+            if !here.contains(file.name), !isDesired(file) { return false }
             if newest.contains(file), PictureName.date(file.name).map({ now.timeIntervalSince($0) < 60 }) ?? true {
                 if firstSeen[file] == nil { firstSeen[file] = now }
                 if now.timeIntervalSince(firstSeen[file]!) < settleTime { settling += 1; return false }
@@ -84,6 +94,8 @@ public actor Collector {
         }
     }
 
+    private func isDesired(_ file: RemoteFile) -> Bool { fetching?.contains(file.name) ?? true || wanted.contains(file) }
+
     /// For someone who opens it now. Nil if it can't be written here.
     public func want(_ file: RemoteFile, in folder: PictureFolder) -> Incoming? {
         guard !refused.contains(file), folder.size(of: file.name) == nil, let one = try? arriving(file, in: folder) else { return nil }
@@ -91,6 +103,7 @@ public actor Collector {
         wanted.insert(file, at: 0)
         // Each one that has begun keeps a file open, and there's a limit: only the latest go on from where they were.
         for old in wanted.dropFirst(8) where old != current { incoming.removeValue(forKey: old)?.abandon() }
+        paused.removeAll { $0 == file }
         if file != current {
             if !queue.contains(file) { queue.append(file) }
             transfer?.cancel()
@@ -98,8 +111,23 @@ public actor Collector {
         return one
     }
 
-    /// Before the others, in this order, but after what's on its way.
-    public func prefer(_ files: [RemoteFile]) {
+    /// Nobody watches it any more. It stops, unless it's to be collected anyway.
+    public func leave(_ file: RemoteFile) {
+        guard let fetching, !fetching.contains(file.name) else { return }
+        wanted.removeAll { $0 == file }
+        queue.removeAll { $0 == file }
+        if file == current { transfer?.cancel() } else { pause(file) }
+    }
+
+    private func pause(_ file: RemoteFile) {
+        guard incoming[file] != nil else { return }
+        paused = [file] + paused.filter { $0 != file }
+        while paused.count > 3 { incoming.removeValue(forKey: paused.removeLast())?.abandon() }
+    }
+
+    /// Before the others, in this order, but after what's on its way. `keeping`: for the picture folder, not only to look at.
+    public func prefer(_ files: [RemoteFile], keeping: Bool = true) {
+        if keeping { fetching?.formUnion(files.map(\.name)) }
         wanted = files + wanted.filter { !files.contains($0) }
         queue += files.filter { $0 != current && !queue.contains($0) && !refused.contains($0) }
     }
@@ -112,6 +140,20 @@ public actor Collector {
             incoming.removeValue(forKey: file)?.abandon()
             if file == current { transfer?.cancel() }
         }
+    }
+
+    /// Makes room here: deletes the copies of what the camera still has. Answers with the names that are gone.
+    /// Never one it's busy with, or has deleted on the camera: that copy may be the only one.
+    public func release(_ files: [RemoteFile], in folder: PictureFolder) -> [String] {
+        files.filter { file in
+            guard file != current, !gone.contains(file) else { return false }
+            guard (try? FileManager.default.removeItem(at: folder.url.appending(path: file.name))) != nil else { return false }
+            queue.removeAll { $0 == file }
+            wanted.removeAll { $0 == file }
+            done.remove(file)
+            local.remove(file.name)
+            return true
+        }.map(\.name)
     }
 
     private func arriving(_ file: RemoteFile, in folder: PictureFolder) throws -> Incoming {
@@ -131,12 +173,13 @@ public actor Collector {
 
     // MARK: Collecting
 
-    public func collect(_ files: [RemoteFile], from camera: CameraClient, into folder: PictureFolder, deleteFromCamera: Bool, now: Date = .now,
+    public func collect(_ files: [RemoteFile], from camera: CameraClient, into folder: PictureFolder, deleteFromCamera: Bool,
+                        fetching: Set<String>? = nil, opened: PictureFolder? = nil, now: Date = .now,
                         onProgress: @escaping @Sendable (Progress) async -> Void = { _ in },
-                        onCollected: @Sendable (RemoteFile) async -> Void = { _ in }, onDeleted: @Sendable (RemoteFile) async -> Void = { _ in }) async throws -> Result {
+                        onCollected: @Sendable (RemoteFile) async -> Void = { _ in }, onOpened: @Sendable (RemoteFile) async -> Void = { _ in }, onDeleted: @Sendable (RemoteFile) async -> Void = { _ in }) async throws -> Result {
         guard !files.isEmpty || !queue.isEmpty else { return Result() }
         guard folder.isAvailable else { throw CollectError.folderMissing }
-        offer(files, into: folder, deleteFromCamera: deleteFromCamera, now: now)
+        offer(files, into: folder, deleteFromCamera: deleteFromCamera, fetching: fetching, now: now)
 
         var result = Result()
         var trouble: CollectError?
@@ -149,9 +192,18 @@ public actor Collector {
             if here == nil { done.remove(file) }
             // Collected earlier, when pictures stayed on the camera: no need to fetch it again before deleting it there.
             if !done.contains(file), let here, let there = try? await camera.size(of: file), here == there { done.insert(file) }
+            let isGuest = here == nil && !(self.fetching?.contains(file.name) ?? true)
+            // Opened before: there's nothing to fetch, even if it's to be kept now.
+            if here == nil, opened?.size(of: file.name) != nil {
+                wanted.removeAll { $0 == file }
+                if !isGuest { await onOpened(file) }
+                continue
+            }
+            var place = folder
             if !done.contains(file) {
                 do {
-                    guard try await fetch(file, from: camera, into: folder, onProgress: onProgress) else { result.waiting += 1; continue }
+                    place = try incoming[file]?.folder ?? arriving(file, in: isGuest ? opened ?? folder : folder).folder
+                    guard try await fetch(file, from: camera, into: place, onProgress: onProgress) else { result.waiting += 1; continue }
                 } catch CameraError.badAnswer(404) {  // gone since the list was made: another device has just collected it
                     incoming.removeValue(forKey: file)?.abandon()
                     continue
@@ -169,9 +221,12 @@ public actor Collector {
                     if failed(file) { trouble = error as? CollectError } else { result.waiting += 1 }
                     continue
                 } catch is CancellationError where !Task.isCancelled {  // something more urgent, or deleted meanwhile
+                    guard isDesired(file) else { pause(file); continue }
                     if incoming[file] != nil, !queue.contains(file) { queue.insert(file, at: 0) }
                     continue
                 }
+                // Only to look at: whoever opened it decides what becomes of it.
+                if place.url != folder.url { wanted.removeAll { $0 == file }; await onOpened(file); continue }
                 done.insert(file)
                 result.collected += 1
                 await onCollected(file)
@@ -180,7 +235,7 @@ public actor Collector {
             // The server can report an error although the file is gone: the next list tells. Three tries at most.
             if deletes, attempts[file, default: 0] < 3 {
                 attempts[file, default: 0] += 1
-                do { try await camera.delete(file); await onDeleted(file) } catch is CameraError {}
+                do { try await camera.delete(file); gone.insert(file); await onDeleted(file) } catch is CameraError {}
             }
         }
         if let trouble { throw trouble }
@@ -239,6 +294,7 @@ public actor Collector {
             return false
         } catch {
             if one.state == .abandoned, !(error is CollectError) { throw CancellationError() }  // deleted here at the last moment
+            one.abandon()  // whoever watches it asks again
             throw error
         }
     }

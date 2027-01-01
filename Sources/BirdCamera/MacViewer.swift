@@ -19,12 +19,12 @@ struct MacViewer: View {
         private(set) var url: URL?
         @ObservationIgnored private var source: VideoSource?
 
-        func open(_ url: URL, source: VideoSource? = nil, plays: Bool) {
+        func open(_ url: URL, file: URL? = nil, source: VideoSource? = nil, plays: Bool) {
             // It was watched while it arrived: it goes on. Unless the system gave up, after two minutes without a single byte.
             guard url != self.url || player.currentItem?.status == .failed else { return }
             self.source = source
             self.url = url
-            player.replaceCurrentItem(with: source.map { AVPlayerItem(asset: $0.asset) } ?? AVPlayerItem(url: url))
+            player.replaceCurrentItem(with: source.map { AVPlayerItem(asset: $0.asset) } ?? AVPlayerItem(url: file ?? url))
             if plays { player.play() }
         }
         func close() {
@@ -36,7 +36,7 @@ struct MacViewer: View {
         }
     }
 
-    private struct Wish: Equatable { let url: URL?, isHere: Bool, isOnline: Bool }
+    private struct Wish: Equatable { let url: URL?, isReady: Bool, isOnline: Bool }
 
     var body: some View {
         let pictures = model.inOrder, picture = pictures.first { $0.url == model.preview }
@@ -45,10 +45,10 @@ struct MacViewer: View {
             if let picture {
                 Stage(pictures: pictures, picture: picture, film: film.url == picture.url ? film.player : nil, camera: model.camera,
                       go: { model.preview = $0.url }, close: { model.preview = nil }, delete: { model.askToDelete([picture.url]) })
-                if !picture.isHere { arrival(of: picture).padding(12) }
+                if picture.file == nil { arrival(of: picture).padding(12) }
             }
         }
-        .task(id: Wish(url: picture?.url, isHere: picture?.isHere ?? false, isOnline: model.link == .online)) { await play(picture) }
+        .task(id: Wish(url: picture?.url, isReady: picture?.file != nil, isOnline: model.link == .online)) { await play(picture) }
         .onChange(of: model.preview, initial: true) { place = pictures.firstIndex { $0.url == model.preview } ?? place }
         .onChange(of: pictures) {
             if let now = pictures.firstIndex(where: { $0.url == model.preview }) { place = now }
@@ -65,8 +65,8 @@ struct MacViewer: View {
         if film.url != picture.url { film.close() }
         // With an arrow held down, the pictures only pass by.
         do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
-        if picture.isHere {
-            if picture.isVideo { film.open(picture.url, plays: !reduceMotion) }
+        if let file = picture.file {
+            if picture.isVideo { film.open(picture.url, file: file, plays: !reduceMotion) }
             return
         }
         guard model.link == .online else { return }

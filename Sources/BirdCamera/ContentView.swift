@@ -80,8 +80,18 @@ struct ContentView: View {
         ToolbarItem(placement: .navigation) {
             Button { model.preview = nil } label: { Label("Back to Pictures", systemImage: "chevron.backward") }.help("Back to the pictures (Space)")
         }
+        if let picture, !picture.isHere, !picture.isComing {
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.download(chosen) } label: { Label("Keep", systemImage: "tray.and.arrow.down").labelStyle(.titleAndIcon) }
+                    .help("Keep it on this Mac, in the picture folder")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button { model.discardsOnLeaving = picture.url; model.preview = nil } label: { Label("Discard", systemImage: "xmark").labelStyle(.titleAndIcon) }
+                    .disabled(!model.isOnCamera(picture)).help("Close it without keeping it. It stays on the camera.")
+            }
+        }
         ToolbarItem(placement: .primaryAction) {
-            if let picture, picture.isHere { ShareLink(item: picture.url).help("Share") }
+            if let file = picture?.file { ShareLink(item: file).help("Share") }
             else { Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }.disabled(true).help("It can be shared once it's on this Mac") }
         }
         ToolbarItem(placement: .primaryAction) {
@@ -182,7 +192,7 @@ struct ContentView: View {
 private struct FileDrag: ViewModifier {
     let picture: BirdPicture
     func body(content: Content) -> some View {
-        if picture.isHere { content.onDrag { NSItemProvider(contentsOf: picture.url) ?? NSItemProvider() } } else { content }
+        if let file = picture.file { content.onDrag { NSItemProvider(contentsOf: file) ?? NSItemProvider() } } else { content }
     }
 }
 
@@ -192,11 +202,16 @@ struct PictureMenu: View {
     let chosen: Set<URL>
 
     var body: some View {
-        let away = Set(model.onlyOnCamera(chosen).map(\.url)), here = chosen.subtracting(away)
+        let others = model.pictures.filter { !$0.isHere && chosen.contains($0.url) }, away = Set(others.map(\.url)), here = chosen.subtracting(away)
+        let opened = others.filter { $0.isOpened && model.isOnCamera($0) }
         if !chosen.isEmpty {
             Button { model.preview = model.inOrder.first { chosen.contains($0.url) }?.url } label: { Label("Open", systemImage: "eye") }
             if !here.isEmpty { Button { NSWorkspace.shared.activateFileViewerSelecting(Array(here)) } label: { Label("Show in Finder", systemImage: "folder") } }
-            if !away.isEmpty { Button { model.download(away) } label: { Label("Download Now", systemImage: "arrow.down.circle") }.disabled(model.link != .online) }
+            if !away.isEmpty {
+                Button { model.download(away) } label: { Label(others.allSatisfy(\.isComing) ? "Download Now" : "Keep on This Mac", systemImage: "arrow.down.circle") }
+                    .disabled(model.link != .online && !others.allSatisfy(\.isOpened))
+            }
+            if !opened.isEmpty { Button { model.discard(Set(opened.map(\.url))) } label: { Label("Discard Opened Copy", systemImage: "xmark.circle") } }
             if !model.areSaved(chosen) { Button { model.saveToPhotos(chosen) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") } }
             Divider()
             Button(role: .destructive) { model.askToDelete(chosen) } label: { Label(model.deleteTitle(chosen), systemImage: "trash") }.disabled(!model.canDelete(chosen))
@@ -224,9 +239,9 @@ private struct CameraDeletion: ViewModifier {
                                    isPresented: Binding { !model.confirmsDeletion.isEmpty } set: { if !$0 { model.confirmsDeletion = [] } }) {
             Button("Delete", role: .destructive) { model.trashHereAndOnCamera(urls) }
         } message: {
-            Text(urls.count == 1 ? "It isn't on this Mac yet, so this can't be undone."
-                 : here == 0 ? "They aren't on this Mac yet, so this can't be undone."
-                 : "\(away) of them \(away == 1 ? "isn't" : "aren't") on this Mac yet, and can't be brought back. The others go to the Trash.")
+            Text(urls.count == 1 ? "It isn't kept on this Mac, so this can't be undone."
+                 : here == 0 ? "They aren't kept on this Mac, so this can't be undone."
+                 : "\(away) of them \(away == 1 ? "isn't" : "aren't") kept on this Mac, and can't be brought back. The others go to the Trash.")
         }
     }
 }

@@ -61,7 +61,7 @@ import UIKit
     /// The same picture, once it's here.
     func update(_ new: BirdPicture) {
         guard new != picture else { return }
-        let arrived = new.isHere && !picture.isHere
+        let arrived = new.file != nil && picture.file == nil
         picture = new
         if arrived, isViewLoaded { load() }
     }
@@ -71,8 +71,7 @@ import UIKit
         if let small = Thumbnails.cached(picture) { show(small) }
         loading = Task { [weak self, picture, camera] in
             if let small = await Thumbnails.load(picture, from: camera), !Task.isCancelled { self?.show(small) }
-            guard picture.isHere, !picture.isVideo, !Task.isCancelled else { return }
-            let path = picture.url.path
+            guard let path = picture.file?.path, !picture.isVideo, !Task.isCancelled else { return }
             if let full = await Task.detached(priority: .userInitiated, operation: { UIImage(contentsOfFile: path)?.preparingForDisplay() }).value, !Task.isCancelled { self?.show(full) }
         }
     }

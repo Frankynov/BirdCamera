@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 /// Both are kept on disk, so nothing is asked or made twice.
 @MainActor enum Thumbnails {
     private static let cache: NSCache<NSString, PlatformImage> = { let c = NSCache<NSString, PlatformImage>(); c.totalCostLimit = 120 << 20; return c }()
-    private static let folder: URL = {
+    static let folder: URL = {
         let url = URL.cachesDirectory.appending(path: "Thumbnails", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
@@ -23,7 +23,7 @@ import UniformTypeIdentifiers
     private static func ready(_ picture: BirdPicture, sharp: Bool) -> PlatformImage? { cache.object(forKey: file(picture, sharp: sharp).lastPathComponent as NSString) }
 
     static func load(_ picture: BirdPicture, from camera: CameraClient?) async -> PlatformImage? {
-        if picture.isHere, let image = await sharp(picture) { return image }
+        if let image = await sharp(picture) { return image }
         return await small(picture, from: camera)
     }
 
@@ -31,7 +31,7 @@ import UniformTypeIdentifiers
         if let image = ready(picture, sharp: false) { return image }
         let file = file(picture, sharp: false)
         if let image = await decode(file) { return keep(image, as: file) }
-        guard !picture.isHere, let camera else { return nil }
+        guard picture.file == nil, let camera else { return nil }
         for _ in 0..<4 {
             guard await asking.enter() else { return nil }
             defer { asking.leave() }
@@ -51,9 +51,9 @@ import UniformTypeIdentifiers
         if let image = ready(picture, sharp: true) { return image }
         let file = file(picture, sharp: true)
         if let image = await decode(file) { return keep(image, as: file) }
-        guard await making.enter() else { return nil }
+        guard let url = picture.file, await making.enter() else { return nil }
         defer { making.leave() }
-        let url = picture.url, isVideo = picture.isVideo
+        let isVideo = picture.isVideo
         let made: CGImage? = await Task.detached(priority: .userInitiated) {
             var image: CGImage?
             if isVideo {
@@ -99,10 +99,15 @@ import UniformTypeIdentifiers
 
     /// The ones nobody has scrolled to yet, one after the other.
     static func prepare(_ pictures: [BirdPicture], from camera: CameraClient) async {
-        for picture in pictures where !picture.isHere && ready(picture, sharp: false) == nil {
+        for picture in pictures where picture.file == nil && cached(picture) == nil {
             if Task.isCancelled { return }
             if !FileManager.default.fileExists(atPath: file(picture, sharp: false).path) { _ = await small(picture, from: camera) }
         }
+    }
+
+    static func clear() {
+        cache.removeAllObjects()
+        for name in PictureFolder(folder).sizes().keys { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
     }
 
     static func forget(_ names: [String]) {
@@ -152,13 +157,13 @@ struct SmallPicture: View {
         Color.secondary.opacity(0.12)
             .overlay { if let image = image ?? Thumbnails.cached(picture) { Image(platform: image).resizable().scaledToFill() } }
             .clipped()
-            .task(id: Wish(picture: picture, isOnline: picture.isHere || model.link == .online)) {
+            .task(id: Wish(picture: picture, isOnline: picture.file != nil || model.link == .online)) {
                 if let better = await Thumbnails.load(picture, from: model.camera), !Task.isCancelled { image = better }
             }
     }
 }
 
-/// Still on the camera, waiting, or on its way with its progress.
+/// Still on the camera, waiting, on its way with its progress, or opened and not kept.
 struct ArrivalBadge: View {
     @Environment(AppModel.self) private var model
     let picture: BirdPicture
@@ -168,10 +173,10 @@ struct ArrivalBadge: View {
         if !picture.isHere {
             ZStack {
                 if model.transfers.file == picture.remote { Ring(transfers: model.transfers) }
-                else { Image(systemName: "arrow.down").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
+                else { Image(systemName: picture.isOpened ? "eye" : picture.isComing ? "arrow.down" : "sdcard").font(.system(size: size * 0.45, weight: .bold)).foregroundStyle(.white) }
             }
             .frame(width: size, height: size).background(.black.opacity(0.55), in: .circle)
-            .help("Still on the camera")
+            .help(picture.isOpened ? "Opened, not kept" : picture.isComing ? "Waiting to be downloaded" : "On the camera")
         }
     }
 
@@ -253,5 +258,5 @@ struct PictureTile: View {
 }
 
 extension BirdPicture {
-    func state(isSaved: Bool) -> Text { isSaved ? Text("Saved to Photos") : isHere ? Text(verbatim: "") : Text("Still on the camera") }
+    func state(isSaved: Bool) -> Text { isSaved ? Text("Saved to Photos") : isHere ? Text(verbatim: "") : Text(isOpened ? "Opened, not kept" : isComing ? "Waiting to be downloaded" : "On the camera") }
 }

@@ -220,6 +220,127 @@ final class FakeCamera: URLProtocol {
         #expect(GridMove.up.from(nil, in: [], columns: 0) == nil)
     }
 
+    // MARK: Only what's opened
+
+    func makeOpened() throws -> PictureFolder {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return PictureFolder(url)
+    }
+    func names(_ folder: PictureFolder) -> [String] { folder.sizes().keys.sorted() }
+
+    @Test func nothingIsFetchedUnlessAskedFor() async throws {
+        FakeCamera.files = [name: photo, video: mp4]
+        let opened = try makeOpened()
+        #expect(try await collector.collect(try await camera.files(), from: camera, into: folder, deleteFromCamera: true, fetching: [], opened: opened) == .init())
+        #expect(fetched.isEmpty && deletes == 0 && stored.isEmpty && names(opened).isEmpty)
+    }
+    @Test func whatIsOpenedIsNeitherCollectedNorDeletedOnTheCamera() async throws {
+        FakeCamera.files = [name: photo, video: mp4]
+        let opened = try makeOpened(), files = try await camera.files()
+        await collector.offer(files, into: folder, deleteFromCamera: true, fetching: [])
+        let one = try #require(await collector.want(RemoteFile(kind: .videos, name: video), in: opened))
+        let result = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: true, fetching: [], opened: opened)
+        #expect(result == .init() && one.state == .finished && one.read(at: 0, count: 5000) == mp4)
+        #expect(stored.isEmpty && names(opened) == [video] && fetched == [video] && deletes == 0)
+        // And it isn't fetched twice.
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: true, fetching: [], opened: opened)
+        #expect(fetched == [video] && deletes == 0 && FakeCamera.files.count == 2)
+    }
+    @Test func whatIsKeptIsCollectedLikeTheOthers() async throws {
+        FakeCamera.files = [name: photo, video: mp4]
+        let opened = try makeOpened(), files = try await camera.files()
+        try mp4.write(to: opened.url.appending(path: video))
+        try folder.adopt(opened.url.appending(path: video))
+        #expect(stored == [video] && names(opened) == [video])
+        try folder.adopt(opened.url.appending(path: video))  // twice does nothing
+        #expect(stored == [video])
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: true, fetching: [], opened: opened)
+        #expect(fetched.isEmpty && Array(FakeCamera.files.keys) == [name])
+    }
+    @Test func whatWasOpenedIsNotFetchedAgainToBeKept() async throws {
+        FakeCamera.files = [video: mp4]
+        let opened = try makeOpened(), told = Names()
+        try mp4.write(to: opened.url.appending(path: video))
+        _ = try await collector.collect(try await camera.files(), from: camera, into: folder, deleteFromCamera: true, fetching: nil, opened: opened, onOpened: { await told.add($0.name) })
+        #expect(await told.all == [video])
+        #expect(fetched.isEmpty && deletes == 0)
+    }
+    actor Names { var all: [String] = []; func add(_ one: String) { all.append(one) } }
+    @Test func aVideoThatIsLeftStopsAndGoesOnLater() async throws {
+        FakeCamera.files = [video: mp4]; FakeCamera.held = [video]
+        let opened = try makeOpened(), files = try await camera.files(), file = RemoteFile(kind: .videos, name: video), middle = mp4.count / 2
+        await collector.offer(files, into: folder, deleteFromCamera: false, fetching: [])
+        let one = try #require(await collector.want(file, in: opened))
+        let all = Task { try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [], opened: opened) }
+        try await until { one.received == Int64(middle) }
+        await collector.leave(file)
+        #expect(try await all.value == .init())  // it ends although the camera still holds the video
+        #expect(one.state == .arriving && names(opened).filter { !$0.hasPrefix(".") }.isEmpty)
+        FakeCamera.held = []
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [], opened: opened)
+        #expect(fetched == [video])
+        #expect(await collector.want(file, in: opened) === one)
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [], opened: opened)
+        #expect(fetched == [video, "\(video) bytes=\(middle)-"] && one.state == .finished && names(opened) == [video])
+    }
+    @Test func leavingOneThatIsToBeCollectedChangesNothing() async throws {
+        FakeCamera.files = [video: mp4]; FakeCamera.held = [video]
+        let files = try await camera.files()
+        let all = Task { try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [video]) }
+        try await until { !fetched.isEmpty }
+        await collector.leave(RemoteFile(kind: .videos, name: video))
+        FakeCamera.held = []
+        #expect(try await all.value == .init(collected: 1))
+        #expect(fetched == [video] && stored == [video])
+    }
+    @Test func turningItOffStopsTheOthers() async throws {
+        FakeCamera.files = [video: mp4, first: mp4]; FakeCamera.held = [video]
+        let files = try await camera.files()
+        let all = Task { try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false) }
+        try await until { !fetched.isEmpty }
+        await collector.offer(files, into: folder, deleteFromCamera: false, fetching: [])
+        #expect(try await all.value == .init())
+        #expect(fetched == [video])
+    }
+    @Test func makingRoomKeepsTheOnlyCopies() async throws {
+        FakeCamera.files = [video: mp4, name: photo]
+        let files = try await camera.files()
+        try await run(delete: false)
+        #expect(await collector.release([RemoteFile(kind: .videos, name: video)], in: folder) == [video])
+        #expect(stored == [name] && FakeCamera.files.count == 2)
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: true, fetching: [])
+        #expect(Array(FakeCamera.files.keys) == [video] && stored == [name])  // the photo was collected, and is only here now
+        #expect(await collector.release(files, in: folder) == [])
+        #expect(stored == [name])
+    }
+    @Test func openedOnesAreListedEvenWithoutTheCamera() throws {
+        let opened = try makeOpened()
+        try mp4.write(to: opened.url.appending(path: video)); try photo.write(to: folder.url.appending(path: name))
+        func look(_ files: [RemoteFile], _ coming: Set<String>?) -> [BirdPicture] { folder.days(with: files, opened: opened, coming: coming).flatMap(\.pictures).sorted { $0.name < $1.name } }
+        let alone = look([], [])
+        #expect(alone.map(\.name) == [name, video] && alone.map(\.isHere) == [true, false] && alone.map(\.isOpened) == [false, true])
+        #expect(alone[1].file == opened.url.appending(path: video) && alone[1].url == folder.url.appending(path: video) && alone[1].size == Int64(mp4.count))
+        let other = look([RemoteFile(kind: .videos, name: first), RemoteFile(kind: .videos, name: video)], [first])
+        #expect(other.count == 3 && other[0].isComing && other[0].file == nil && !other[2].isComing)
+    }
+
+    @Test func whoeverWatchesIsToldWhenTheFileCannotBeWritten() async throws {
+        FakeCamera.files = [video: mp4]; FakeCamera.held = [video]
+        let opened = try makeOpened(), files = try await camera.files()
+        await collector.offer(files, into: folder, deleteFromCamera: false, fetching: [])
+        let one = try #require(await collector.want(RemoteFile(kind: .videos, name: video), in: opened))
+        let all = Task { try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [], opened: opened) }
+        try await until { one.received > 0 }
+        opened.removeParts()
+        FakeCamera.held = []
+        await #expect(throws: (any Error).self) { try await all.value }
+        #expect(one.state == .abandoned)
+        let again = try #require(await collector.want(RemoteFile(kind: .videos, name: video), in: opened))
+        _ = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: false, fetching: [], opened: opened)
+        #expect(again.state == .finished && names(opened) == [video])
+    }
+
     // MARK: The queue
 
     func until(_ condition: () async -> Bool) async throws { for _ in 0..<300 where await !condition() { try await Task.sleep(for: .milliseconds(10)) } }

@@ -29,11 +29,13 @@ struct SettingsView: View {
                         Button("Choose…") { choosing = true }
                     }
                 }
+                DownloadToggle()
                 Toggle(isOn: $deleteFromCamera) {
                     Text("Remove pictures from the camera once collected")
                     Text("Only after the copy has been read back and matches.")
                 }
                 .onChange(of: deleteFromCamera) { if model.link == .online { model.collect() } }
+                CacheRow()
             }
         }
         .formStyle(.grouped)

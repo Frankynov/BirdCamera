@@ -61,8 +61,9 @@ struct PhoneView: View {
         if selecting {
             ToolbarItem(placement: .topBarTrailing) { Button("Done", role: .confirm) { endSelecting() } }
             ToolbarItem(placement: .bottomBar) {
-                if model.onlyOnCamera(model.selection).isEmpty {
-                    ShareLink(items: model.pictures.map(\.url).filter(model.selection.contains)).disabled(model.selection.isEmpty)
+                let chosen = model.pictures.filter { model.selection.contains($0.url) }, files = chosen.compactMap(\.file)
+                if files.count == chosen.count {
+                    ShareLink(items: files).disabled(model.selection.isEmpty)
                 } else {
                     // They have to be here to be shared.
                     Button { model.download(model.selection) } label: { Label("Download", systemImage: "arrow.down.circle") }.disabled(model.link != .online)
@@ -200,8 +201,15 @@ private struct PictureActions: ViewModifier {
                 if !model.areSaved([picture.url]) {
                     Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
                 }
-                if picture.isHere { ShareLink(item: picture.url) }
-                else { Button { model.download([picture.url]) } label: { Label("Download Now", systemImage: "arrow.down.circle") }.disabled(model.link != .online) }
+                if let file = picture.file { ShareLink(item: file) }
+                if !picture.isHere {
+                    Button { model.download([picture.url]) } label: { Label(picture.isComing ? "Download Now" : "Keep on \(deviceName)", systemImage: "arrow.down.circle") }
+                        .disabled(model.link != .online && !picture.isOpened)
+                }
+                if picture.isOpened, model.isOnCamera(picture) { Button { model.discard([picture.url]) } label: { Label("Discard Opened Copy", systemImage: "xmark.circle") } }
+                if picture.isHere, model.areOnCamera([picture.url]) {
+                    Button { model.freeStorage(all: false, only: [picture.name]) } label: { Label("Remove Download", systemImage: "minus.circle") }
+                }
                 Divider()
                 Button(role: .destructive) { deleting = picture.url } label: { Label("Delete", systemImage: "trash") }
             }
@@ -232,10 +240,10 @@ struct DeleteDialog: ViewModifier {
             }
         } message: {
             if isRemote {
-                Text(model.link == .online ? (remote == 1 ? "It isn't on this \(deviceName) yet, so this can't be undone." : "They aren't on this \(deviceName) yet, so this can't be undone.")
+                Text(model.link == .online ? (remote == 1 ? "It isn't kept on this \(deviceName), so this can't be undone." : "They aren't kept on this \(deviceName), so this can't be undone.")
                      : "The camera can't be reached right now.")
             } else if remote > 0, choice {
-                Text("\(remote) of them \(remote == 1 ? "isn't" : "aren't") on this \(deviceName) yet: deleting from the camera can't be undone.")
+                Text("\(remote) of them \(remote == 1 ? "isn't" : "aren't") kept on this \(deviceName): deleting from the camera can't be undone.")
             } else if remote > 0 {
                 Text("The camera can't be reached right now, so the \(remote) \(remote == 1 ? "item that is" : "items that are") only there will stay.")
             } else { Text("Copies saved to Photos or on other devices stay there.") }
@@ -299,6 +307,7 @@ private struct SettingsForm: View {
 
     var body: some View {
         CameraPanel {
+            StorageSections()
             Section {
                 Toggle("Start again after a battery change", isOn: $resume)
             } footer: { Text("Works while this app is open.") }

@@ -4,7 +4,7 @@ import SwiftUI
 private extension BirdPicture {
     var kindRank: Int { isVideo ? 1 : 0 }
     var sizeRank: Int64 { size ?? -1 }
-    var placeRank: Int { isHere ? 1 : 0 }
+    var placeRank: Int { isHere ? 2 : isOpened ? 1 : 0 }
 }
 
 /// The pictures as a list, in any order.
@@ -38,7 +38,7 @@ struct PictureTable<Menu: View>: View {
                     .width(min: 130, ideal: 190).customizationID("date")
                 TableColumn("Kind", value: \.kindRank) { Text($0.isVideo ? "Video" : "Photo") }.width(min: 50, ideal: 70).customizationID("kind")
                 TableColumn("Size", value: \.sizeRank) { Text($0.size?.formatted(.byteCount(style: .file)) ?? "–").monospacedDigit() }.width(min: 60, ideal: 80).customizationID("size")
-                TableColumn("Where", value: \.placeRank) { Text($0.isHere ? "On this Mac" : "On the camera").foregroundStyle(.secondary) }.width(min: 90, ideal: 120).customizationID("where")
+                TableColumn("Where", value: \.placeRank) { Text($0.isHere ? "On this Mac" : $0.isOpened ? "Opened, not kept" : "On the camera").foregroundStyle(.secondary) }.width(min: 90, ideal: 120).customizationID("where")
                 TableColumn("Photos") { picture in
                     if model.savedToPhotos.contains(picture.name) { Image(systemName: "checkmark").foregroundStyle(.secondary).accessibilityLabel("Saved to Photos") }
                     else if model.savingLater.contains(picture.name) { Image(systemName: "clock").foregroundStyle(.secondary).accessibilityLabel("Saving to Photos") }
@@ -46,7 +46,7 @@ struct PictureTable<Menu: View>: View {
                 .width(50).customizationID("photos")
             } rows: {
                 ForEach(sorted) { picture in
-                    TableRow(picture).itemProvider { picture.isHere ? NSItemProvider(contentsOf: picture.url) : nil }
+                    TableRow(picture).itemProvider { picture.file.flatMap { NSItemProvider(contentsOf: $0) } }
                 }
             }
             // Otherwise, rows that were never drawn count for less than their height, and scrolling to one misses it.

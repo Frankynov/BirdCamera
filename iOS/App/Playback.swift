@@ -52,12 +52,12 @@ import SwiftUI
 
     /// Nothing happens if it's open already: a video watched while it arrives goes on once it's here. Unless it has
     /// failed: the system gives up after two minutes without a single byte.
-    func open(_ url: URL, source: VideoSource? = nil, plays: Bool) {
+    func open(_ url: URL, file: URL? = nil, source: VideoSource? = nil, plays: Bool) {
         guard url != self.url || player.currentItem?.status == .failed else { return }
         close()
         self.url = url
         self.source = source
-        let asset = source?.asset ?? AVURLAsset(url: url)
+        let asset = source?.asset ?? AVURLAsset(url: file ?? url)
         player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
         opening = Task {
             // Not from the time observer, which says nothing before the first play.

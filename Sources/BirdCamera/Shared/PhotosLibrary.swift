@@ -16,9 +16,10 @@ enum PhotosLibrary {
         guard await PHPhotoLibrary.requestAuthorization(for: .addOnly) == .authorized else { throw Refused() }
         try await PHPhotoLibrary.shared().performChanges {
             for picture in pictures {
+                guard let file = picture.file else { continue }
                 let request = PHAssetCreationRequest.forAsset()
                 request.creationDate = picture.date  // the camera writes no date inside its files
-                request.addResource(with: picture.isVideo ? .video : .photo, fileURL: picture.url, options: nil)
+                request.addResource(with: picture.isVideo ? .video : .photo, fileURL: file, options: nil)
             }
         }
     }

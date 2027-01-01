@@ -7,6 +7,8 @@ public final class Incoming: @unchecked Sendable {
     public enum State: Sendable { case arriving, finished, abandoned }
 
     public let file: RemoteFile
+    /// Where it will be.
+    let folder: PictureFolder
     private let part: URL
     private let handle: FileHandle
     private let lock = NSLock()
@@ -22,6 +24,7 @@ public final class Incoming: @unchecked Sendable {
 
     init(_ file: RemoteFile, in folder: PictureFolder) throws {
         self.file = file
+        self.folder = folder
         // A name of its own: another Mac, or an older download of the same file, must not write in this one or take it away.
         part = folder.url.appending(path: ".\(file.name).\(UUID().uuidString.prefix(8)).part")
         // In a shared folder, someone could have left a link of that name, leading to another file.
@@ -119,7 +122,7 @@ public final class Incoming: @unchecked Sendable {
         return hasher.finalize()
     }
 
-    private static func hash(of url: URL) -> SHA256.Digest? {
+    static func hash(of url: URL) -> SHA256.Digest? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         return hash { _ in (try? handle.read(upToCount: 1 << 20)).flatMap { $0.isEmpty ? nil : $0 } }

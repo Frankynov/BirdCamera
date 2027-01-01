@@ -1,6 +1,8 @@
 # What's new
 
-## 2027-01-01 20:55 · 0.9.0
+## 2027-01-01 23:30 · 0.10.0
+- Turn off "Download everything automatically" in the settings, and only small pictures come by themselves. Open one to watch it, then keep it or discard it.
+- The settings show how much room the cache takes, and can clear it.
 - Everything on the camera shows at once, before it's downloaded, with small pictures as fast as in the web page.
 - See how many photos and videos there are, and how far the download is: in all, and on each picture.
 - Open a video that's still on the camera: it comes first and plays while it arrives.
@@ -13,6 +15,7 @@
 - The list can be sorted by date, kind, size or place.
 
 ### iPhone
+- Delete everything you've downloaded to make room on your iPhone or iPad. Nothing is deleted from the camera, and you're told which ones it no longer has.
 - The video slider goes smoothly all the way to the first frame.
 - No more vibrations by themselves.
 - Pull down or pinch in to make a picture small again and go back to the others.

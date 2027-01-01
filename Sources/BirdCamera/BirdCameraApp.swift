@@ -44,7 +44,8 @@ struct CameraCommands: Commands {
             Button { model.saveToPhotos(model.selection) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
                 .keyboardShortcut("s").disabled(model.areSaved(model.selection))
             Divider()
-            let here = model.selection.subtracting(model.onlyOnCamera(model.selection).map(\.url))
+            let here = Set(model.pictures.filter { $0.isHere && model.selection.contains($0.url) }.map(\.url)), away = model.selection.subtracting(here)
+            Button { model.download(away) } label: { Label("Keep on This Mac", systemImage: "arrow.down.circle") }.disabled(away.isEmpty || model.link != .online)
             Button { NSWorkspace.shared.activateFileViewerSelecting(Array(here)) } label: { Label("Show in Finder", systemImage: "folder") }.disabled(here.isEmpty)
             Button { NSWorkspace.shared.open(model.folder.url) } label: { Label("Open Picture Folder", systemImage: "folder") }.disabled(!model.folder.isAvailable)
             Divider()

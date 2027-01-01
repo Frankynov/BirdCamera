@@ -53,7 +53,7 @@ final class PhotoPage: NSScrollView, StagePage {
     deinit { loading?.cancel() }
 
     func update(_ picture: BirdPicture) {
-        let arrived = picture.isHere && !self.picture.isHere
+        let arrived = picture.file != nil && self.picture.file == nil
         self.picture = picture
         if arrived { load() }
     }
@@ -63,8 +63,7 @@ final class PhotoPage: NSScrollView, StagePage {
         if let small = Thumbnails.cached(picture) { show(small) }
         loading = Task { [weak self, picture, camera] in
             if let small = await Thumbnails.load(picture, from: camera), !Task.isCancelled { self?.show(small) }
-            guard picture.isHere, !Task.isCancelled else { return }
-            let url = picture.url
+            guard let url = picture.file, !Task.isCancelled else { return }
             let full = await Task.detached(priority: .userInitiated) { () -> CGImage? in
                 guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
                 return CGImageSourceCreateThumbnailAtIndex(source, 0, [

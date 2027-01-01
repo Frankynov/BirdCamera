@@ -22,6 +22,7 @@ The iPhone and iPad app needs iOS 26 or later, and has to be [built from source]
 
 - **Collects by itself:** new photos and videos arrive in a folder of your choice, sorted by day. A picture is removed from the camera only once its copy has been checked. You can also leave everything on the camera.
 - **See everything at once:** what is still on the camera shows right away, as a grid or a list, with the number of photos and videos and the progress of the download. Open a video before it has arrived: it comes first, and plays meanwhile.
+- **Or only what you open:** turn off automatic downloads, and only the small pictures come by themselves. A video you open plays as it arrives, then you keep it or discard it. The settings show how much room the pictures and the cache take on your iPhone or iPad, and can free it without touching the camera.
 - **A viewer made for it:** swipe from one picture to the next, pinch to zoom, pull down (or press Space on the Mac) to go back.
 - **Capture:** photos or videos when something moves, or a timelapse.
 - **Settings:** sensitivity, exposure, shutter speed, ISO and orientation, with a live view to judge the result.

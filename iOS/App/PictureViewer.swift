@@ -26,7 +26,7 @@ struct PictureViewer: View {
     private var shown: BirdPicture? { passing.flatMap { url in model.pictures.first { $0.url == url } } ?? picture }
     private var showsBars: Bool { showsControls && !isLifted }
 
-    private struct Wish: Equatable { let url: URL?, isHere: Bool, isOnline: Bool }
+    private struct Wish: Equatable { let url: URL?, isReady: Bool, isOnline: Bool }
 
     var body: some View {
         @Bindable var model = model
@@ -46,7 +46,8 @@ struct PictureViewer: View {
                     VStack(spacing: 10) {
                         if let problem = model.problemInViewer { ProblemBanner(text: problem) }
                         if let picture, passing == nil {
-                            if !picture.isHere { ArrivalLine(picture: picture, cannotCome: cannotCome) }
+                            if !picture.isHere, !picture.isComing { KeepBar(picture: picture) { closer.close() } }
+                            if picture.file == nil { ArrivalLine(picture: picture, cannotCome: cannotCome) }
                             if picture.isVideo, playback.duration > 0 { PlaybackBar(playback: playback) }
                         }
                         if height != .compact {
@@ -71,7 +72,7 @@ struct PictureViewer: View {
         .sensoryFeedback(.success, trigger: saving.map { model.areSaved([$0]) } ?? false) { $1 }
         .accessibilityAction(.escape) { closer.close() }
         .accessibilityAddTraits(.isModal)
-        .task(id: Wish(url: model.preview, isHere: picture?.isHere ?? false, isOnline: model.link == .online)) { await play() }
+        .task(id: Wish(url: model.preview, isReady: picture?.file != nil, isOnline: model.link == .online)) { await play() }
         .onChange(of: pictures) { if picture == nil { leaveMissing() } }
         .onChange(of: model.preview) { if picture == nil { leaveMissing() } }  // it left the list while the strip slid towards it
         // Nobody sees the live view meanwhile: spare the camera's battery.
@@ -85,8 +86,8 @@ struct PictureViewer: View {
         guard let picture else { return playback.close() }
         if !picture.isVideo || playback.url != picture.url { playback.close() }
         let plays = UIAccessibility.isVideoAutoplayEnabled
-        if picture.isHere {
-            if picture.isVideo { playback.open(picture.url, plays: plays) }
+        if let file = picture.file {
+            if picture.isVideo { playback.open(picture.url, file: file, plays: plays) }
             return
         }
         guard model.link == .online else { return }
@@ -105,7 +106,7 @@ struct PictureViewer: View {
         ToolbarItem(placement: .topBarLeading) { Button { closer.close() } label: { Label("Back", systemImage: "chevron.backward") } }
         if let picture {
             let isSaved = model.areSaved([picture.url]), isSaving = model.savingLater.contains(picture.name)
-            ToolbarItem(placement: .bottomBar) { ShareLink(item: picture.url).disabled(!picture.isHere) }
+            ToolbarItem(placement: .bottomBar) { ShareLink(item: picture.file ?? picture.url).disabled(picture.file == nil) }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
                 Button { saving = picture.url; model.saveToPhotos([picture.url]) } label: {
@@ -136,6 +137,30 @@ struct PictureViewer: View {
         guard let next = model.pictures.first(where: { $0.date <= date }) ?? model.pictures.last else { model.preview = nil; return }
         model.preview = next.url
     }
+}
+
+/// What was opened without being downloaded for good: to keep, or not.
+private struct KeepBar: View {
+    @Environment(AppModel.self) private var model
+    let picture: BirdPicture
+    let close: () -> Void
+    @State private var confirms = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button("Discard") { if model.isOnCamera(picture) { discard() } else { confirms = true } }
+                .buttonStyle(.glass)
+                .confirmationDialog("Discard the only copy?", isPresented: $confirms, titleVisibility: .visible) {
+                    Button("Discard", role: .destructive) { discard() }
+                } message: { Text("It may no longer be on the camera.") }
+            Button("Keep on \(deviceName)") { withAnimation { model.download([picture.url]) } }.buttonStyle(.glassProminent)
+        }
+        .font(.subheadline.weight(.semibold)).controlSize(.large)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+    }
+
+    /// Back to the pictures: going on to the next one would fetch that one as well.
+    private func discard() { model.discardsOnLeaving = picture.url; close() }
 }
 
 /// What's happening to a picture that isn't here yet.
