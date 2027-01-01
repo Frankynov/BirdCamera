@@ -45,6 +45,8 @@ public actor Collector {
             if !deleteFromCamera, Self.isStored(file.name, in: folder) { continue }
             if firstSeen[file] == nil { firstSeen[file] = now }
             if now.timeIntervalSince(firstSeen[file]!) < settleTime { result.waiting += 1; continue }
+            // Collected earlier, when pictures stayed on the camera: no need to fetch it again before deleting it there.
+            if !done.contains(file), let here = folder.size(of: file.name), let there = try? await camera.size(of: file), here == there { done.insert(file) }
             if !done.contains(file) {
                 let data: Data
                 // Gone since the list was made: another device has just collected it.
@@ -62,6 +64,25 @@ public actor Collector {
             }
         }
         return result
+    }
+
+    /// Deletes pictures from the camera, and nothing here. One that has a copy here goes only if both are as long;
+    /// one that has none goes only if it's `unwanted`. Answers with how many were kept.
+    public static func delete(_ files: [RemoteFile], from camera: CameraClient, copiesIn folder: PictureFolder, unwanted: Set<String>,
+                              onDeleted: @Sendable (RemoteFile) async -> Void = { _ in }) async throws -> Int {
+        var kept = 0
+        for file in files {
+            try Task.checkCancellation()
+            do {
+                if let here = folder.size(of: file.name) {
+                    guard try await camera.size(of: file) == here else { kept += 1; continue }
+                } else if !unwanted.contains(file.name) { kept += 1; continue }
+                try await camera.delete(file)
+            } catch CameraError.badAnswer(404) {  // another device was faster
+            } catch is CameraError { kept += 1; continue }
+            await onDeleted(file)
+        }
+        return kept
     }
 
     static func isStored(_ name: String, in folder: PictureFolder) -> Bool {

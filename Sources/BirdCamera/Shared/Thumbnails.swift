@@ -33,11 +33,29 @@ import SwiftUI
     }
 }
 
+extension BirdPicture {
+    var spokenName: String { "\(isVideo ? "Video" : "Photo"), \(date.formatted())" }
+}
+
+#if os(iOS)
+/// Where the viewer grows from.
+private struct ZoomSource: ViewModifier {
+    let id: URL
+    let zoom: Namespace.ID?
+    func body(content: Content) -> some View {
+        if let zoom { content.matchedTransitionSource(id: id, in: zoom) { $0.clipShape(.rect(cornerRadius: 8)) } } else { content }
+    }
+}
+#endif
+
 struct PictureTile: View {
     let picture: BirdPicture
     let isSelected: Bool
     let isSaved: Bool
     var isSelecting = false
+    #if os(iOS)
+    var zoom: Namespace.ID?
+    #endif
     let save: () -> Void
     @State private var hovering = false
     /// Grows with the text size, within what the picture can hold.
@@ -84,6 +102,9 @@ struct PictureTile: View {
                     }
                 }
                 .clipShape(.rect(cornerRadius: 8))
+                #if os(iOS)
+                .modifier(ZoomSource(id: picture.url, zoom: zoom))
+                #endif
                 .padding(3)
                 .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Color.accentColor, lineWidth: 3).opacity(isSelected ? 1 : 0) }
             Text(picture.date, format: .dateTime.hour().minute().second())
@@ -92,7 +113,7 @@ struct PictureTile: View {
         .contentShape(.rect)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("\(picture.isVideo ? "Video" : "Photo"), \(picture.date.formatted())"))
+        .accessibilityLabel(picture.spokenName)
         .accessibilityValue(isSaved ? Text("Saved to Photos") : Text(verbatim: ""))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(named: "Save to Photos", save)

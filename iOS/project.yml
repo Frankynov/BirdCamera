@@ -11,7 +11,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: ADA74ZS6AG
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.5.1"
+    MARKETING_VERSION: "0.7.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     ENABLE_PREVIEWS: NO
@@ -32,6 +32,8 @@ targets:
       - path: ../Sources/BirdCamera/Shared
         name: Shared
       - path: Assets.xcassets
+      - path: PrivacyInfo.xcprivacy
+        buildPhase: resources
       - path: ../Resources/AppIcon.icon
         buildPhase: resources
     info:

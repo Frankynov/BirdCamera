@@ -101,6 +101,16 @@ public final class CameraClient: Sendable {
     }
 
     public func download(_ file: RemoteFile) async throws -> Data { try await send("data/\(file.kind.rawValue)/\(file.name)", limit: 512 << 20) }
+    /// Asks for the length only, not the file.
+    public func size(of file: RemoteFile) async throws -> Int64 {
+        var request = URLRequest(url: base.appending(path: "data/\(file.kind.rawValue)/\(file.name)"))
+        request.httpMethod = "HEAD"
+        let (_, response) = try await session.data(for: request, delegate: Caution(limit: .max))
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw CameraError.badAnswer(code) }
+        guard response.expectedContentLength >= 0 else { throw URLError(.badServerResponse) }
+        return response.expectedContentLength
+    }
     public func delete(_ file: RemoteFile) async throws { _ = try await send("data/\(file.kind.rawValue)/\(file.name)", method: "DELETE") }
 
     /// One small picture (320 × 180). The answer is wrapped in a stream header, so cut the JPEG out.

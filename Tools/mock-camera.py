@@ -9,6 +9,7 @@ now = lambda t=None: time.strftime("%Y-%m-%d-%H-%M-%S", time.gmtime(t))
 files = {now(time.time() - 86400 * (i % 3) - 700 * i) + ".jpg": src[(i + i // 9 * 4) % len(src)] for i in range(12) if i != 9}
 videos = {}
 clip = open(sys.argv[3], "rb").read() if len(sys.argv) > 3 else b""
+if clip: videos.update({now(time.time() - 86400 * (i % 3) - 700 * i - 300) + ".mp4": clip for i in range(5)})
 fresh = lambda: {"rotation": False, "exposure": {"mode": "auto", "iso": 0, "shutter_speed": 0}, "sensitivity": "default", "timelapse": {"active": False, "interval": 30}}
 settings = fresh()
 state = {"mode": "inactive", "time_started": None}

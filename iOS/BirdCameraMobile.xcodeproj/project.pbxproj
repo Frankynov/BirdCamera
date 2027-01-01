@@ -9,22 +9,28 @@
 /* Begin PBXBuildFile section */
 		3F0876934D60D4935B10F268 /* PhotosLibrary.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */; };
 		407329DC9280B0FD297AD8B5 /* BirdCameraMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 096D76619183F901EA556278 /* BirdCameraMobileApp.swift */; };
+		4C8A6A6AE0411A6B85617A2F /* PictureViewer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33451AFE85A0159976EED9C4 /* PictureViewer.swift */; };
 		512FFB310D72C1100BF002F1 /* BirdCameraCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5ADA788BCD8B65CE66809D48 /* BirdCameraCore */; };
 		581B6E86686FB87FC47C256A /* EmptyPictures.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8FAD215FF75A73CBD68D09A /* EmptyPictures.swift */; };
 		5C502F399FA04EE7E4C4ABD2 /* PhoneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C345EC6831510432AFD1CDD /* PhoneView.swift */; };
+		8302D17161FA178D04B3731F /* CardSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A17B1A450F09086587D02D8 /* CardSection.swift */; };
 		A595D97AED49B476E5CEAEB1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 380BD6FFCBB09479E54CB558 /* Assets.xcassets */; };
 		A9AC81786AD97216B1D0CC4B /* Thumbnails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39E3E123BEDC95FAA433F803 /* Thumbnails.swift */; };
 		CD39D04BE85AE1C65A5B62CB /* FindCamera.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1627AAB611EB13DB1CB9066 /* FindCamera.swift */; };
 		D39C0401D83BB92167A4721F /* CameraPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C754A0E55252452623C3FF /* CameraPanel.swift */; };
+		E378A98D3B078AD44F0EDC2A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 5C409FB15F9D0689BEF1D900 /* PrivacyInfo.xcprivacy */; };
 		FA865B16CBD4045D1688DB0A /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB84BE2228A38538FC8B9993 /* AppModel.swift */; };
 		FB622B0544A2855D15DCCF72 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = AE883C07A1F196148995EDDB /* AppIcon.icon */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		096D76619183F901EA556278 /* BirdCameraMobileApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BirdCameraMobileApp.swift; sourceTree = "<group>"; };
+		0A17B1A450F09086587D02D8 /* CardSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardSection.swift; sourceTree = "<group>"; };
 		0C345EC6831510432AFD1CDD /* PhoneView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneView.swift; sourceTree = "<group>"; };
+		33451AFE85A0159976EED9C4 /* PictureViewer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PictureViewer.swift; sourceTree = "<group>"; };
 		380BD6FFCBB09479E54CB558 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		39E3E123BEDC95FAA433F803 /* Thumbnails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Thumbnails.swift; sourceTree = "<group>"; };
+		5C409FB15F9D0689BEF1D900 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhotosLibrary.swift; sourceTree = "<group>"; };
 		A0F697BB13DDF5BA4469F0C6 /* BirdCameraMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BirdCameraMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AB84BE2228A38538FC8B9993 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
@@ -52,6 +58,7 @@
 			children = (
 				096D76619183F901EA556278 /* BirdCameraMobileApp.swift */,
 				0C345EC6831510432AFD1CDD /* PhoneView.swift */,
+				33451AFE85A0159976EED9C4 /* PictureViewer.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -76,6 +83,7 @@
 			isa = PBXGroup;
 			children = (
 				380BD6FFCBB09479E54CB558 /* Assets.xcassets */,
+				5C409FB15F9D0689BEF1D900 /* PrivacyInfo.xcprivacy */,
 				13597C5C7CCD4286A5389C99 /* App */,
 				C205CA7CF2378BF0371F6409 /* BirdCamera */,
 				5FBC72431AB34554878573BB /* Packages */,
@@ -112,6 +120,7 @@
 			children = (
 				AB84BE2228A38538FC8B9993 /* AppModel.swift */,
 				F1C754A0E55252452623C3FF /* CameraPanel.swift */,
+				0A17B1A450F09086587D02D8 /* CardSection.swift */,
 				E8FAD215FF75A73CBD68D09A /* EmptyPictures.swift */,
 				B1627AAB611EB13DB1CB9066 /* FindCamera.swift */,
 				8F8EFBCDEC38B750ED09ABA5 /* PhotosLibrary.swift */,
@@ -198,6 +207,7 @@
 			files = (
 				FB622B0544A2855D15DCCF72 /* AppIcon.icon in Resources */,
 				A595D97AED49B476E5CEAEB1 /* Assets.xcassets in Resources */,
+				E378A98D3B078AD44F0EDC2A /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -211,10 +221,12 @@
 				FA865B16CBD4045D1688DB0A /* AppModel.swift in Sources */,
 				407329DC9280B0FD297AD8B5 /* BirdCameraMobileApp.swift in Sources */,
 				D39C0401D83BB92167A4721F /* CameraPanel.swift in Sources */,
+				8302D17161FA178D04B3731F /* CardSection.swift in Sources */,
 				581B6E86686FB87FC47C256A /* EmptyPictures.swift in Sources */,
 				CD39D04BE85AE1C65A5B62CB /* FindCamera.swift in Sources */,
 				5C502F399FA04EE7E4C4ABD2 /* PhoneView.swift in Sources */,
 				3F0876934D60D4935B10F268 /* PhotosLibrary.swift in Sources */,
+				4C8A6A6AE0411A6B85617A2F /* PictureViewer.swift in Sources */,
 				A9AC81786AD97216B1D0CC4B /* Thumbnails.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -306,7 +318,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.7.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				OTHER_CODE_SIGN_FLAGS = "--requirements '=designated => anchor apple generic and identifier \"$(PRODUCT_BUNDLE_IDENTIFIER)\" and certificate leaf[subject.OU] = ADA74ZS6AG and certificate 1[field.1.2.840.113635.100.6.2.1] exists'";
@@ -374,7 +386,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.7.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

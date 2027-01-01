@@ -188,4 +188,25 @@ final class FakeCamera: URLProtocol {
         #expect(GridMove.right.from(u[5], in: days, columns: 3) == u[5])
         #expect(GridMove.up.from(nil, in: [], columns: 0) == nil)
     }
+
+    @Test func deletingLaterDoesNotFetchAgain() async throws {
+        FakeCamera.files = [name: photo]
+        try await run(delete: false)
+        try await run(delete: true, Collector(settleTime: 0))
+        #expect(FakeCamera.log.filter { $0 == "GET /data/photos/\(name)" }.count == 1 && FakeCamera.files.isEmpty && stored == [name])
+    }
+    @Test func sizeWithoutTheFile() async throws {
+        FakeCamera.files = [name: photo]
+        #expect(try await camera.size(of: RemoteFile(kind: .photos, name: name)) == Int64(photo.count))
+        #expect(FakeCamera.log == ["HEAD /data/photos/\(name)"])
+    }
+    @Test func emptyingTheCardKeepsWhatIsNotHere() async throws {
+        let other = "2026-12-31-11-00-00.jpg", unwanted = "2026-12-31-12-00-00.jpg", shorter = "2026-12-31-13-00-00.jpg"
+        FakeCamera.files = [name: photo]
+        try await run(delete: false)
+        try Data([1, 2, 3]).write(to: folder.url.appending(path: shorter))
+        FakeCamera.files = [name: photo, other: photo, unwanted: photo, shorter: photo]
+        let kept = try await Collector.delete(try await camera.files(), from: camera, copiesIn: folder, unwanted: [unwanted])
+        #expect(kept == 2 && FakeCamera.files.keys.sorted() == [other, shorter] && stored == [name, shorter])
+    }
 }

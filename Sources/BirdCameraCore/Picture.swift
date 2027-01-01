@@ -41,6 +41,18 @@ public struct PictureFolder: Sendable {
         return volume.map { $0.path != "/" } ?? false
     }
 
+    public func sizes() -> [String: Int64] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.fileSizeKey])) ?? []
+        return Dictionary(files.compactMap { file in
+            (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map { (file.lastPathComponent, Int64($0)) }
+        }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func size(of name: String) -> Int64? {
+        // A new URL each time: the values of an old one are remembered.
+        (try? url.appending(path: name).resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
+    }
+
     /// Newest day first, and within a day newest picture first.
     public func days() -> [PictureDay] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []

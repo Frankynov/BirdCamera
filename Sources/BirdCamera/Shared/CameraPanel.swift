@@ -58,7 +58,10 @@ struct CameraPanel<Extra: View>: View {
                 }
             } else if model.link == .online {
                 Section { HStack { ProgressView().controlSize(.small); Text("Asking the camera…").foregroundStyle(.secondary) } }
+            } else if model.link == .offline {
+                Section { Label("Camera not found. Its other settings appear when it answers.", systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
             }
+            CardSection()
             extra
         }
         .formStyle(.grouped)

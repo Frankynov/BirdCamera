@@ -1,5 +1,4 @@
 import BirdCameraCore
-import QuickLook
 import SwiftUI
 
 struct PhoneView: View {
@@ -9,6 +8,9 @@ struct PhoneView: View {
     @State private var confirmsDelete = false
     /// The one picture being deleted from its own menu.
     @State private var deleting: URL?
+    /// The chosen picture, `model.preview`, covers the grid.
+    @State private var viewing = false
+    @Namespace private var zoom
     @Environment(\.horizontalSizeClass) private var windowWidth
 
     var body: some View {
@@ -23,9 +25,19 @@ struct PhoneView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { if !selecting { bottomBar } }
+            .navigationDestination(isPresented: showsSettings(wide: false)) { SettingsPage() }
+            .navigationDestination(isPresented: $viewing) {
+                if let shown = model.preview {
+                    // Grows out of the picture tapped, and goes back into the one on screen at the end.
+                    PictureViewer().navigationTransition(.zoom(sourceID: shown, in: zoom))
+                }
+            }
         }
-        .quickLookPreview($model.preview, in: model.pictures.map(\.url))
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
+    }
+
+    private func showsSettings(wide: Bool) -> Binding<Bool> {
+        Binding { model.showsSettings && (windowWidth == .regular) == wide } set: { model.showsSettings = $0 }
     }
 
     private func endSelecting() { selecting = false; model.selection = [] }
@@ -34,6 +46,9 @@ struct PhoneView: View {
         @Bindable var model = model
         if selecting {
             ToolbarItem(placement: .topBarTrailing) { Button("Done", role: .confirm) { endSelecting() } }
+            ToolbarItem(placement: .bottomBar) {
+                ShareLink(items: model.pictures.map(\.url).filter(model.selection.contains)).disabled(model.selection.isEmpty)
+            }
             ToolbarItem(placement: .bottomBar) {
                 Button { model.saveToPhotos(model.selection); endSelecting() } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
                     .disabled(model.selection.isEmpty)
@@ -53,43 +68,44 @@ struct PhoneView: View {
                 Button("Select") { selecting = true }.disabled(model.days.isEmpty)
             }
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { withAnimation { model.toggleLive() } } label: {
-                    Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye")
-                }
-                .disabled(model.link != .online)
-                Button { model.showsSettings = true } label: { Label("Adjust", systemImage: "slider.horizontal.3") }
-                    // On the iPad, next to the live view rather than over it. The iPhone makes it a sheet.
-                    .popover(isPresented: $model.showsSettings) { SettingsSheet(isPopover: windowWidth == .regular).environment(model).frame(idealWidth: 400, idealHeight: 640) }
+                LiveButton()
+                Button { model.showsSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                    // On the iPad, next to the live view rather than over it. The iPhone opens a page.
+                    .popover(isPresented: showsSettings(wide: true)) { SettingsPopover().environment(model) }
             }
         }
     }
 
     private var grid: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 300 : 160, maximum: textSize.isAccessibilitySize ? 420 : 280), spacing: 10)], alignment: .leading, spacing: 12) {
-                ForEach(model.days) { day in
-                    Section {
-                        ForEach(day.pictures) { tile($0) }
-                    } header: {
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(day.day, format: .dateTime.weekday(.wide).day().month(.wide)).font(.title3.weight(.semibold))
-                            Text("\(day.pictures.count)").foregroundStyle(.secondary).monospacedDigit()
-                            Spacer()
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 300 : 160, maximum: textSize.isAccessibilitySize ? 420 : 280), spacing: 10)], alignment: .leading, spacing: 12) {
+                    ForEach(model.days) { day in
+                        Section {
+                            ForEach(day.pictures) { tile($0) }
+                        } header: {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(day.day, format: .dateTime.weekday(.wide).day().month(.wide)).font(.title3.weight(.semibold))
+                                Text("\(day.pictures.count)").foregroundStyle(.secondary).monospacedDigit()
+                                Spacer()
+                            }
+                            .padding(.top, 8).padding(.leading, 3)
                         }
-                        .padding(.top, 8).padding(.leading, 3)
                     }
                 }
+                .padding(.horizontal, 12).padding(.bottom, 12)
             }
-            .padding(.horizontal, 12).padding(.bottom, 12)
+            .refreshable { model.checkNow(); try? await Task.sleep(for: .seconds(1)) }
+            // Behind the viewer, so that closing it goes back to the right place.
+            .onChange(of: model.preview) { if viewing, let shown = model.preview { scroll.scrollTo(shown) } }
         }
-        .refreshable { model.checkNow(); try? await Task.sleep(for: .seconds(1)) }
     }
 
     private func tile(_ picture: BirdPicture) -> some View {
         PictureTile(picture: picture, isSelected: model.selection.contains(picture.url),
-                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent), isSelecting: selecting) { model.saveToPhotos([picture.url]) }
+                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent), isSelecting: selecting, zoom: zoom) { model.saveToPhotos([picture.url]) }
             .onTapGesture {
-                if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url }
+                if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url; viewing = true }
             }
             .accessibilityAction(named: "Delete") { deleting = picture.url }
             .contextMenu {
@@ -106,8 +122,7 @@ struct PhoneView: View {
     private var bottomBar: some View {
         VStack(spacing: 8) {
             if let problem = model.problem {
-                Label(problem, systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect(.regular, in: .rect(cornerRadius: 16))
+                ProblemBanner(text: problem)
             }
             Button { model.isCapturing ? model.stop() : model.start(model.mode) } label: {
                 Label(model.isCapturing ? "Stop" : model.mode.startTitle, systemImage: model.isCapturing ? "stop.fill" : "record.circle")
@@ -122,6 +137,14 @@ struct PhoneView: View {
     }
 }
 
+struct ProblemBanner: View {
+    let text: String
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.triangle.fill")
+            .font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect(.regular, in: .rect(cornerRadius: 16))
+    }
+}
+
 /// Attached to what was tapped: iOS opens it from there.
 struct DeleteDialog: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -130,8 +153,14 @@ struct DeleteDialog: ViewModifier {
     var onDelete: () -> Void = {}
 
     func body(content: Content) -> some View {
-        content.confirmationDialog("Delete from this \(UIDevice.current.model)?", isPresented: $isPresented, titleVisibility: .visible) {
-            Button(urls.count == 1 ? "Delete" : "Delete \(urls.count) Items", role: .destructive) { model.trash(urls); onDelete() }
+        let choice = model.areOnCamera(urls), items = urls.count == 1 ? "Delete" : "Delete \(urls.count) Items"
+        content.confirmationDialog(choice ? "\(items) from:" : "Delete from this \(deviceName)?", isPresented: $isPresented, titleVisibility: .visible) {
+            if choice {
+                Button("\(deviceName) and Camera", role: .destructive) { model.trashHereAndOnCamera(urls); onDelete() }
+                Button("\(deviceName) Only", role: .destructive) { model.trash(urls); onDelete() }
+            } else {
+                Button(items, role: .destructive) { model.trash(urls); onDelete() }
+            }
         } message: { Text("Copies saved to Photos or on other devices stay there.") }
     }
 }
@@ -157,40 +186,52 @@ struct LivePicture: View {
     }
 }
 
-/// Half height, and the picture above stays live: the effect of each choice is visible.
-struct SettingsSheet: View {
+/// A page of its own on the iPhone, with the live view on top when it's on: the effect of each choice is visible.
+struct SettingsPage: View {
     @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.isLive { LivePicture() }
+            SettingsForm()
+        }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { LiveButton() } }
+    }
+}
+
+/// On the iPad, a panel next to the live view.
+struct SettingsPopover: View {
     @Environment(\.dismiss) private var dismiss
-    /// The size of the window, not of the panel.
-    let isPopover: Bool
+
+    var body: some View {
+        NavigationStack {
+            SettingsForm().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() } } }
+        }
+        // Next to the live view, the glass of the panel would be over black: too dark to read.
+        .presentationBackground(Color(.systemGroupedBackground))
+        .frame(idealWidth: 400, idealHeight: 700)
+    }
+}
+
+private struct SettingsForm: View {
+    @Environment(AppModel.self) private var model
     @AppStorage("address") private var address = ""
-    @AppStorage("deleteFromCamera") private var deleteFromCamera = false
     @AppStorage("resume") private var resume = true
     @State private var draft = ""
 
     var body: some View {
-        NavigationStack {
-            CameraPanel {
-                Section {
-                    Toggle("Start again after a battery change", isOn: $resume)
-                } footer: { Text("Works while this app is open.") }
-                Section {
-                    Toggle("Remove pictures from the camera", isOn: $deleteFromCamera)
-                } footer: { Text("Leave this off if another device also collects the pictures. Otherwise each one ends up with only some of them.") }
-                Section("Camera Address") {
-                    TextField("mynaturewatchcamera.local", text: $draft)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
-                        .onSubmit(apply)
-                    NavigationLink("Find Camera") { FindCamera(isPage: true) }
-                }
+        CameraPanel {
+            Section {
+                Toggle("Start again after a battery change", isOn: $resume)
+            } footer: { Text("Works while this app is open.") }
+            Section("Camera Address") {
+                TextField("mynaturewatchcamera.local", text: $draft)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                    .onSubmit(apply)
+                NavigationLink("Find Camera") { FindCamera(isPage: true) }
             }
-            .navigationTitle("Adjust").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() } } }
         }
-        .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
-        // Next to the live view, the glass of the panel would be over black: too dark to read.
-        .presentationBackground { if isPopover { Color(.systemGroupedBackground) } else { Rectangle().fill(.regularMaterial) } }
-        .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .onAppear { draft = address }
         .onChange(of: address) { draft = address }
         .onDisappear(perform: apply)
@@ -201,5 +242,16 @@ struct SettingsSheet: View {
         guard CameraClient.url(from: draft) != nil else { draft = address; return }
         address = draft
         model.reconnect()
+    }
+}
+
+struct LiveButton: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button { withAnimation { model.toggleLive() } } label: {
+            Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye")
+        }
+        .disabled(model.link != .online)
     }
 }

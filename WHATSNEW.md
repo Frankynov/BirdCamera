@@ -1,5 +1,17 @@
 # What's new
 
+## 2027-01-01 10:20 · 0.7.0
+- The settings show how many photos and videos are on the camera's SD card, and how much room they take.
+- Delete everything you've already collected from the camera's SD card, all at once.
+
+### iPhone
+- Deleting a picture can also delete it from the camera.
+- The settings have a page of their own, with the live view on top when you turn it on.
+- A new viewer, as in Photos: swipe from one picture to the next, slide along the strip of small pictures, pinch or double-tap to zoom, tap to hide the buttons, and pull down to close.
+- Videos start by themselves, with a slider to move through them.
+- Save, share and delete from the viewer. Several pictures can be shared together with Select.
+- The live view rests while you look at a picture, to spare the camera's battery.
+
 ## 2027-01-01 01:40 · 0.5.1
 
 ### iPhone
