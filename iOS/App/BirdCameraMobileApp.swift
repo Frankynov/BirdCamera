@@ -20,7 +20,7 @@ import SwiftUI
                 }
         }
         .backgroundTask(.appRefresh(CardNotice.task)) {
-            await CardNotice.scheduleCheck()
+            CardNotice.scheduleCheck()
             await model.checkCardInBackground()
         }
     }

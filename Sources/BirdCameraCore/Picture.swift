@@ -14,13 +14,21 @@ public enum PictureName {
 }
 
 public struct BirdPicture: Identifiable, Hashable, Sendable {
+    /// Where it is, or where it will be once it has arrived: so it stays the same picture.
     public let url: URL
     public let date: Date
+    /// False while it's only on the camera.
+    public let isHere: Bool
+    /// In bytes; nil until it's known.
+    public let size: Int64?
     public var id: URL { url }
+    public var name: String { url.lastPathComponent }
     public var isVideo: Bool { url.pathExtension == "mp4" }
+
+    public init(url: URL, date: Date, isHere: Bool = true, size: Int64? = nil) { self.url = url; self.date = date; self.isHere = isHere; self.size = size }
 }
 
-public struct PictureDay: Identifiable, Sendable {
+public struct PictureDay: Identifiable, Equatable, Sendable {
     public let day: Date
     public let pictures: [BirdPicture]
     public var id: Date { day }
@@ -53,10 +61,25 @@ public struct PictureFolder: Sendable {
         (try? url.appending(path: name).resourceValues(forKeys: [.fileSizeKey]))?.fileSize.map(Int64.init)
     }
 
-    /// Newest day first, and within a day newest picture first.
-    public func days() -> [PictureDay] {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? []
-        let pictures = names.compactMap { name in PictureName.date(name).map { BirdPicture(url: url.appending(path: name), date: $0) } }
+    func names() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] }
+
+    /// What an interrupted download left behind. Call it before any other: on the Mac, only what's old enough not to belong
+    /// to another one that shares the folder.
+    public func cleanUp() {
+        for name in names() where name.hasPrefix(".") && name.hasSuffix(".part") && PictureName.isFromCamera(String(name.dropFirst().prefix(23))) {
+            let part = url.appending(path: name)
+            #if os(macOS)
+            guard let date = try? part.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate, date.timeIntervalSinceNow < -3600 else { continue }
+            #endif
+            try? FileManager.default.removeItem(at: part)
+        }
+    }
+
+    /// Everything here and everything on the camera, each once. Newest day first, and within a day newest picture first.
+    public func days(with onCamera: [RemoteFile] = [], sizes known: [RemoteFile: Int64] = [:]) -> [PictureDay] {
+        let here = sizes()
+        let pictures = (here.map { ($0.key, true, $0.value) } + onCamera.filter { here[$0.name] == nil }.map { ($0.name, false, known[$0]) })
+            .compactMap { name, isHere, size in PictureName.date(name).map { BirdPicture(url: url.appending(path: name), date: $0, isHere: isHere, size: size) } }
         return Dictionary(grouping: pictures) { Calendar.current.startOfDay(for: $0.date) }
             .map { PictureDay(day: $0.key, pictures: $0.value.sorted { ($0.date, $0.url.path) > ($1.date, $1.url.path) }) }
             .sorted { $0.day > $1.day }

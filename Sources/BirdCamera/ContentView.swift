@@ -1,36 +1,59 @@
 import BirdCameraCore
-import QuickLook
 import SwiftUI
 
 struct ContentView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.undoManager) private var undoManager
-    @FocusState private var gridHasFocus: Bool
+    @AppStorage("layout") private var layout = PictureLayout.grid
+    private enum Place { case grid, list }
+    @FocusState private var focus: Place?
     @State private var columns = 1
-    /// Where the arrow keys and Shift-click start from.
-    @State private var cursor: URL?
+    /// Where a selection made with Shift starts, and how far it goes.
+    @State private var anchor: URL?
+    @State private var reach: URL?
+
+    private var shown: BirdPicture? { model.preview.flatMap { url in model.pictures.first { $0.url == url } } }
 
     var body: some View {
         @Bindable var model = model
+        let shown = shown, isViewing = model.preview != nil
         VStack(spacing: 0) {
-            if let problem = model.problem { ProblemBanner(problem: problem); Divider() }
-            else if let warning = model.card?.warning { ProblemBanner(problem: warning, action: "Make Room…") { model.showsSettings = true }; Divider() }
-            if model.isLive { LivePanel(); Divider() }
-            if model.days.isEmpty { EmptyPictures() } else { grid }
-            Divider()
-            StatusBar()
+            if let problem = model.preview == nil ? model.problem : model.problemInViewer { ProblemBanner(problem: problem); Divider() }
+            else if let warning = model.card?.warning { ProblemBanner(problem: warning, action: "Make Room…") { model.preview = nil; model.showsSettings = true }; Divider() }
+            ZStack {
+                VStack(spacing: 0) {
+                    if model.isLive { LivePanel(); Divider() }
+                    if model.days.isEmpty { EmptyPictures() } else if layout == .grid { grid } else { list }
+                    Divider()
+                    StatusBar()
+                }
+                .allowsHitTesting(!isViewing).accessibilityHidden(isViewing)
+                // Over the pictures, which stay where they were.
+                if isViewing { MacViewer().transition(.opacity) }
+            }
+            .animation(.easeOut(duration: 0.18), value: isViewing)
         }
-        .navigationTitle("Pictures")
-        .navigationSubtitle(model.status)
-        .toolbar { toolbar }
+        .navigationTitle(shown.map { $0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? "Pictures")
+        .navigationSubtitle(shown.map { $0.date.formatted(.dateTime.hour().minute().second()) } ?? model.status)
+        .toolbar { if isViewing { viewerToolbar(shown) } else { toolbar } }
         .onChange(of: undoManager, initial: true) { model.undoManager = undoManager }
+        .onChange(of: model.preview) { _, url in
+            // The selection follows the viewer, so the menus act on what's on screen.
+            if let url { model.selection = [url]; anchor = url; reach = nil; focus = nil } else { focus = layout == .grid ? .grid : .list }
+        }
+        .onChange(of: layout) { focus = layout == .grid ? .grid : .list }
+        .onAppear { focus = layout == .grid ? .grid : .list }
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
         .sheet(isPresented: $model.asksCardSize) { CardSizeQuestion().environment(model) }
-        .quickLookPreview($model.preview, in: model.pictures.map(\.url))
+        .modifier(CameraDeletion())
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         @Bindable var model = model
+        ToolbarItem(placement: .primaryAction) {
+            Picker("View", selection: $layout) { ForEach(PictureLayout.allCases, id: \.self) { Label($0.title, systemImage: $0.symbol).tag($0) } }
+                .pickerStyle(.segmented).help("Show the pictures as a grid or as a list")
+        }
         ToolbarItem(placement: .primaryAction) {
             Button { model.toggleLive() } label: {
                 Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye")
@@ -50,6 +73,31 @@ struct ContentView: View {
         } else {
             ToolbarItem(placement: .primaryAction) { CaptureButton() }
         }
+    }
+
+    @ToolbarContentBuilder private func viewerToolbar(_ picture: BirdPicture?) -> some ToolbarContent {
+        let chosen = Set([picture?.url].compactMap { $0 })
+        ToolbarItem(placement: .navigation) {
+            Button { model.preview = nil } label: { Label("Back to Pictures", systemImage: "chevron.backward") }.help("Back to the pictures (Space)")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            if let picture, picture.isHere { ShareLink(item: picture.url).help("Share") }
+            else { Button {} label: { Label("Share", systemImage: "square.and.arrow.up") }.disabled(true).help("It can be shared once it's on this Mac") }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            let isSaved = model.areSaved(chosen), isLater = !isSaved && model.savingLater.contains(picture?.name ?? "")
+            Button { model.saveToPhotos(chosen) } label: {
+                Label(isSaved ? "Saved to Photos" : "Save to Photos", systemImage: isSaved ? "checkmark" : isLater ? "clock" : "square.and.arrow.down")
+            }
+            .disabled(isSaved || isLater).help(isSaved ? "Saved to Photos" : isLater ? "Will be saved to Photos once it's on this Mac" : "Save to Photos")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button { model.askToDelete(chosen) } label: { Label(model.deleteTitle(chosen), systemImage: "trash") }.disabled(!model.canDelete(chosen)).help(model.deleteTitle(chosen))
+        }
+    }
+
+    private var list: some View {
+        PictureTable { open($0) } menu: { PictureMenu(chosen: $0).environment(model) }.focused($focus, equals: .list)
     }
 
     private var grid: some View {
@@ -73,18 +121,25 @@ struct ContentView: View {
         .onGeometryChange(for: Int.self) { Int(($0.size.width - 32 + 14) / (190 + 14)) } action: { columns = $0 }
         .background { Color.clear.contentShape(.rect).onTapGesture { model.selection = [] } }
         .focusable().focusEffectDisabled()  // the outline of the selected picture shows where the keyboard is
-        .focused($gridHasFocus)
-        .onAppear { gridHasFocus = true }
+        .focused($focus, equals: .grid)
         .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow], phases: [.down, .repeat]) { press in
-            guard let next = move(for: press.key).from(cursor.flatMap { model.selection.contains($0) ? $0 : nil }, in: model.days, columns: columns) else { return .ignored }
-            if press.modifiers.contains(.shift) { model.selection.insert(next) } else { model.selection = [next] }
-            cursor = next
+            let known = (reach ?? anchor).flatMap { model.selection.contains($0) ? $0 : nil }
+            let from = known ?? model.pictures.first { model.selection.contains($0.url) }?.url  // chosen in the list
+            if known == nil { anchor = from; reach = nil }
+            guard let next = move(for: press.key).from(from, in: model.days, columns: columns) else { return .ignored }
+            if press.modifiers.contains(.shift), from != nil { extend(to: next) } else { select(next) }
             scroller.scrollTo(next)
             return .handled
         }
         .onCommand(#selector(NSResponder.selectAll(_:))) { model.selection = Set(model.pictures.map(\.url)) }
-        .onKeyPress(.space) { guard !model.selection.isEmpty else { return .ignored }; model.openSelection(); return .handled }
-        .onDeleteCommand { model.trash(model.selection) }
+        .onKeyPress(keys: [.space, .return], phases: .down) { _ in
+            guard !model.selection.isEmpty else { return .ignored }
+            open(model.selection)
+            return .handled
+        }
+        .onDeleteCommand { model.askToDelete(model.selection) }
+        .onChange(of: model.preview) { if let url = model.preview { scroller.scrollTo(url) } }
+        .onAppear { if let first = model.pictures.first(where: { model.selection.contains($0.url) }) { scroller.scrollTo(first.url) } }
         }
     }
 
@@ -92,34 +147,87 @@ struct ContentView: View {
         switch key { case .leftArrow: .left; case .upArrow: .up; case .downArrow: .down; default: .right }
     }
 
+    private func open(_ urls: Set<URL>) { model.preview = model.inOrder.first { urls.contains($0.url) }?.url }
+
+    private func select(_ url: URL) { model.selection = [url]; anchor = url; reach = nil }
+
+    /// Everything from where it began up to here, so that going back takes pictures out again.
+    private func extend(to url: URL) {
+        let urls = model.pictures.map(\.url)
+        guard let from = anchor.flatMap(urls.firstIndex), let to = urls.firstIndex(of: url) else { return select(url) }
+        model.selection = Set(urls[min(from, to)...max(from, to)])
+        reach = url
+    }
+
     private func click(_ url: URL) {
-        gridHasFocus = true
-        let flags = NSEvent.modifierFlags, urls = model.pictures.map(\.url)
-        if NSApp.currentEvent?.clickCount == 2 { model.selection = [url]; model.preview = url }
-        else if flags.contains(.shift), let from = cursor.flatMap(urls.firstIndex), let to = urls.firstIndex(of: url) {
-            model.selection = Set(urls[min(from, to)...max(from, to)])
-            return  // the next Shift-click starts from the same picture
-        }
-        else if flags.contains(.command) { model.selection.formSymmetricDifference([url]) }
-        else { model.selection = [url] }
-        cursor = url
+        focus = .grid
+        let flags = NSEvent.modifierFlags
+        if NSApp.currentEvent?.clickCount == 2 { model.preview = url }
+        else if flags.contains(.shift) { extend(to: url) }
+        else if flags.contains(.command) { model.selection.formSymmetricDifference([url]); anchor = url; reach = nil }
+        else { select(url) }
     }
 
     private func tile(_ picture: BirdPicture) -> some View {
-        PictureTile(picture: picture, isSelected: model.selection.contains(picture.url),
-                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent)) { model.saveToPhotos([picture.url]) }
+        PictureTile(picture: picture, isSelected: model.selection.contains(picture.url), isSaved: model.savedToPhotos.contains(picture.name)) { model.saveToPhotos([picture.url]) }
             .onTapGesture { click(picture.url) }
-            .accessibilityAction { model.selection = [picture.url]; model.preview = picture.url }
-            .accessibilityAction(named: "Move to Trash") { model.trash([picture.url]) }
-            .onDrag { NSItemProvider(contentsOf: picture.url) ?? NSItemProvider() }
-            .contextMenu {
-                let chosen = model.selection.contains(picture.url) ? model.selection : [picture.url]
-                Button { model.preview = picture.url } label: { Label("Open", systemImage: "eye") }
-                Button { NSWorkspace.shared.activateFileViewerSelecting(Array(chosen)) } label: { Label("Show in Finder", systemImage: "folder") }
-                if !model.areSaved(chosen) { Button { model.saveToPhotos(chosen) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") } }
-                Divider()
-                Button(role: .destructive) { model.trash(chosen) } label: { Label(chosen.count > 1 ? "Move \(chosen.count) Items to Trash" : "Move to Trash", systemImage: "trash") }
-            }
+            .accessibilityAction { model.preview = picture.url }
+            .accessibilityAction(named: model.deleteTitle([picture.url])) { model.askToDelete([picture.url]) }
+            .modifier(FileDrag(picture: picture))
+            .contextMenu { PictureMenu(chosen: model.selection.contains(picture.url) ? model.selection : [picture.url]).environment(model) }
+    }
+}
+
+/// Only once there is a file to give.
+private struct FileDrag: ViewModifier {
+    let picture: BirdPicture
+    func body(content: Content) -> some View {
+        if picture.isHere { content.onDrag { NSItemProvider(contentsOf: picture.url) ?? NSItemProvider() } } else { content }
+    }
+}
+
+/// For the grid as for the list.
+struct PictureMenu: View {
+    @Environment(AppModel.self) private var model
+    let chosen: Set<URL>
+
+    var body: some View {
+        let away = Set(model.onlyOnCamera(chosen).map(\.url)), here = chosen.subtracting(away)
+        if !chosen.isEmpty {
+            Button { model.preview = model.inOrder.first { chosen.contains($0.url) }?.url } label: { Label("Open", systemImage: "eye") }
+            if !here.isEmpty { Button { NSWorkspace.shared.activateFileViewerSelecting(Array(here)) } label: { Label("Show in Finder", systemImage: "folder") } }
+            if !away.isEmpty { Button { model.download(away) } label: { Label("Download Now", systemImage: "arrow.down.circle") }.disabled(model.link != .online) }
+            if !model.areSaved(chosen) { Button { model.saveToPhotos(chosen) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") } }
+            Divider()
+            Button(role: .destructive) { model.askToDelete(chosen) } label: { Label(model.deleteTitle(chosen), systemImage: "trash") }.disabled(!model.canDelete(chosen))
+        }
+    }
+}
+
+extension AppModel {
+    func openSelection() { preview = inOrder.first { selection.contains($0.url) }?.url }
+    /// Says where it goes: there's no Trash on the camera.
+    func deleteTitle(_ urls: Set<URL>) -> String {
+        if !onlyOnCamera(urls).isEmpty { return urls.count > 1 ? "Delete \(urls.count) Items…" : "Delete from Camera…" }
+        return urls.count > 1 ? "Move \(urls.count) Items to Trash" : "Move to Trash"
+    }
+    func canDelete(_ urls: Set<URL>) -> Bool { !urls.isEmpty && (link == .online || onlyOnCamera(urls).isEmpty) }
+}
+
+/// Before deleting what isn't on this Mac yet.
+private struct CameraDeletion: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        let urls = model.confirmsDeletion, away = model.onlyOnCamera(urls).count, here = urls.count - away
+        content.confirmationDialog(urls.count == 1 ? "Delete this \(urls.first?.pathExtension == "mp4" ? "video" : "photo") from the camera?" : "Delete \(urls.count) items?",
+                                   isPresented: Binding { !model.confirmsDeletion.isEmpty } set: { if !$0 { model.confirmsDeletion = [] } }) {
+            Button("Delete", role: .destructive) { model.trashHereAndOnCamera(urls) }
+        } message: {
+            Text(urls.count == 1 ? "It isn't on this Mac yet, so this can't be undone."
+                 : here == 0 ? "They aren't on this Mac yet, so this can't be undone."
+                 : "\(away) of them \(away == 1 ? "isn't" : "aren't") on this Mac yet, and can't be brought back. The others go to the Trash.")
+        }
     }
 }
 
@@ -186,11 +294,11 @@ struct StatusBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            if model.collecting {
-                ProgressView().controlSize(.mini)
-                Text("Collecting new pictures…")
+            Text(model.countText)
+            if model.transfers.file != nil {
+                Text(verbatim: "·")
+                TransferLine(transfers: model.transfers)
             } else {
-                Text(model.pictures.count == 1 ? "1 picture" : "\(model.pictures.count) pictures")
                 if let date = model.lastCollected { Text("· last one collected at \(date.formatted(date: .omitted, time: .shortened))") }
             }
             Spacer()

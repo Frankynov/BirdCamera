@@ -33,6 +33,7 @@ struct SettingsView: View {
                     Text("Remove pictures from the camera once collected")
                     Text("Only after the copy has been read back and matches.")
                 }
+                .onChange(of: deleteFromCamera) { if model.link == .online { model.collect() } }
             }
         }
         .formStyle(.grouped)

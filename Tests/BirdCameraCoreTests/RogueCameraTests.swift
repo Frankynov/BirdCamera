@@ -57,9 +57,12 @@ final class RogueServer: @unchecked Sendable {
         try files.createDirectory(at: shared, withIntermediateDirectories: true)
         try Data("keep me".utf8).write(to: precious)
         try files.createSymbolicLink(at: shared.appending(path: ".\(name).part"), withDestinationURL: precious)
-        try Collector.store(Data("bird".utf8), name: name, in: PictureFolder(shared))
+        let bird = Data([0xFF, 0xD8, 1, 2, 0xFF, 0xD9]), one = try Incoming(RemoteFile(kind: .photos, name: name), in: PictureFolder(shared))
+        try one.begin(at: 0, length: nil, tag: nil)
+        try one.append(bird)
+        #expect(try one.finish(in: PictureFolder(shared)))
         #expect(try Data(contentsOf: precious) == Data("keep me".utf8))
-        #expect(try Data(contentsOf: shared.appending(path: name)) == Data("bird".utf8))
+        #expect(try Data(contentsOf: shared.appending(path: name)) == bird)
     }
 
     @Test func onlyPlainNamesAreAccepted() {

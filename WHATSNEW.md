@@ -1,5 +1,24 @@
 # What's new
 
+## 2027-01-01 20:55 · 0.9.0
+- Everything on the camera shows at once, before it's downloaded, with small pictures as fast as in the web page.
+- See how many photos and videos there are, and how far the download is: in all, and on each picture.
+- Open a video that's still on the camera: it comes first and plays while it arrives.
+- Show the pictures as a grid or as a list.
+- A download that was interrupted goes on from where it stopped.
+- One picture the camera can't send no longer holds up the others.
+
+### Mac
+- A new viewer in the window: swipe with two fingers or use the arrow keys for the next picture, pinch to zoom, and press Space or Escape, or pinch in, to go back.
+- The list can be sorted by date, kind, size or place.
+
+### iPhone
+- The video slider goes smoothly all the way to the first frame.
+- No more vibrations by themselves.
+- Pull down or pinch in to make a picture small again and go back to the others.
+- In the list, swipe a picture to delete it or save it to Photos.
+- A video goes on when you come back to the app.
+
 ## 2027-01-01 11:11 · 0.8.0
 - The settings show how many photos and videos are on the camera's SD card, and how much room they take.
 - Say how big the camera's SD card is, and a bar shows about how much room is left.

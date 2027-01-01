@@ -3,61 +3,116 @@ import BirdCameraCore
 import SwiftUI
 
 /// One picture on the whole screen, as in Photos: swipe for the next one, pinch or double-tap to zoom,
-/// tap to hide the buttons, pull down to close.
+/// tap to hide the buttons, pull down or pinch smaller to go back. What isn't here yet is fetched first:
+/// a video plays while it arrives.
 struct PictureViewer: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var height
+    let anchors: PictureAnchors
+    @State private var playback = Playback()
+    @State private var closer = ViewerCloser()
     @State private var showsControls = true
-    @State private var playback: Playback?
+    /// On its way in or out, or held by a finger.
+    @State private var isLifted = true
+    /// The one passing by while the strip slides.
+    @State private var passing: URL?
     @State private var confirmsDelete = false
     @State private var resumesLive = false
+    @State private var cannotCome = false
+    /// Saved to Photos from here. Others that were to be saved once they arrive mustn't make the iPhone vibrate.
+    @State private var saving: URL?
 
     private var picture: BirdPicture? { model.pictures.first { $0.url == model.preview } }
+    private var shown: BirdPicture? { passing.flatMap { url in model.pictures.first { $0.url == url } } ?? picture }
+    private var showsBars: Bool { showsControls && !isLifted }
+
+    private struct Wish: Equatable { let url: URL?, isHere: Bool, isOnline: Bool }
 
     var body: some View {
         @Bindable var model = model
-        ZStack(alignment: .bottom) {
-            (showsControls ? Color(.systemBackground) : .black).ignoresSafeArea()
-            Pager(pictures: model.pictures, current: $model.preview, playback: $playback) { shows in
-                withAnimation(.easeInOut(duration: 0.2)) { showsControls = shows ?? !showsControls }
-            }
-            .ignoresSafeArea()
-            if showsControls {
-                VStack(spacing: 10) {
-                    if let problem = model.problem { ProblemBanner(text: problem) }
-                    if let playback { PlaybackBar(playback: playback) }
-                    if height != .compact { Filmstrip(pictures: model.pictures, current: $model.preview) }
+        let pictures = model.pictures
+        NavigationStack {
+            ZStack(alignment: .bottom) {
+                Pager(pictures: pictures, current: $model.preview, film: playback.url, playback: playback, camera: model.camera, isDark: !showsControls,
+                      anchors: anchors, closer: closer, isLifted: $isLifted) { shows in
+                    withAnimation(.easeInOut(duration: 0.2)) { showsControls = shows ?? !showsControls }
+                } onClosed: { model.preview = nil }
+                .ignoresSafeArea()
+                .allowsHitTesting(passing == nil)  // the page under the passing pictures is still another one
+                if let passing, let picture = pictures.first(where: { $0.url == passing }) {
+                    ZStack { Color(.systemBackground); SmallPicture(picture: picture).id(picture.url).aspectRatio(16 / 9, contentMode: .fit) }.ignoresSafeArea().allowsHitTesting(false)
                 }
-                .padding(.bottom, 8)
-                .transition(.opacity)
+                if showsBars {
+                    VStack(spacing: 10) {
+                        if let problem = model.problemInViewer { ProblemBanner(text: problem) }
+                        if let picture, passing == nil {
+                            if !picture.isHere { ArrivalLine(picture: picture, cannotCome: cannotCome) }
+                            if picture.isVideo, playback.duration > 0 { PlaybackBar(playback: playback) }
+                        }
+                        if height != .compact {
+                            Filmstrip(pictures: pictures, current: $model.preview, passing: $passing, camera: model.camera)
+                                .frame(height: Filmstrip.Strip.item.height)
+                                .onDisappear { passing = nil }
+                        }
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
+                }
             }
+            .navigationTitle(shown.map { $0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? "")
+            .navigationSubtitle(shown.map { $0.date.formatted(.dateTime.hour().minute().second()) } ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { toolbar }
+            .toolbarVisibility(showsBars ? .automatic : .hidden, for: .navigationBar, .bottomBar)
+            .containerBackground(.clear, for: .navigation)
         }
-        .navigationTitle(picture.map { $0.date.formatted(.dateTime.weekday(.wide).day().month(.wide)) } ?? "")
-        .navigationSubtitle(picture.map { $0.date.formatted(.dateTime.hour().minute().second()) } ?? "")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { toolbar }
-        .toolbarVisibility(showsControls ? .automatic : .hidden, for: .navigationBar, .bottomBar)
-        .statusBarHidden(!showsControls)
-        .persistentSystemOverlays(showsControls ? .automatic : .hidden)
-        .sensoryFeedback(.success, trigger: model.savedToPhotos.count)
-        .onChange(of: model.pictures) { if picture == nil { leaveMissing() } }
+        .statusBarHidden(!showsControls && !isLifted)
+        .persistentSystemOverlays(showsControls || isLifted ? .automatic : .hidden)
+        .sensoryFeedback(.success, trigger: saving.map { model.areSaved([$0]) } ?? false) { $1 }
+        .accessibilityAction(.escape) { closer.close() }
+        .accessibilityAddTraits(.isModal)
+        .task(id: Wish(url: model.preview, isHere: picture?.isHere ?? false, isOnline: model.link == .online)) { await play() }
+        .onChange(of: pictures) { if picture == nil { leaveMissing() } }
+        .onChange(of: model.preview) { if picture == nil { leaveMissing() } }  // it left the list while the strip slid towards it
         // Nobody sees the live view meanwhile: spare the camera's battery.
         .onAppear { resumesLive = model.pauseLive() }
-        .onDisappear { if resumesLive, model.isLive { model.continueLive() } }
+        .onDisappear { playback.close(); if resumesLive, model.isLive { model.continueLive() } }
+    }
+
+    /// The video that's on screen, from here or while it arrives. A photo only has to come.
+    private func play() async {
+        cannotCome = false
+        guard let picture else { return playback.close() }
+        if !picture.isVideo || playback.url != picture.url { playback.close() }
+        let plays = UIAccessibility.isVideoAutoplayEnabled
+        if picture.isHere {
+            if picture.isVideo { playback.open(picture.url, plays: plays) }
+            return
+        }
+        guard model.link == .online else { return }
+        while !Task.isCancelled {
+            guard let incoming = await model.open(picture) else { cannotCome = true; return }
+            guard !Task.isCancelled else { return }
+            if picture.isVideo { playback.open(picture.url, source: VideoSource(incoming), plays: plays) }
+            while incoming.state == .arriving { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
+            if incoming.state == .finished { return }  // and the list will soon say so
+            playback.close()
+            try? await Task.sleep(for: .seconds(3))
+        }
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { Button { closer.close() } label: { Label("Back", systemImage: "chevron.backward") } }
         if let picture {
-            let isSaved = model.areSaved([picture.url])
-            ToolbarItem(placement: .bottomBar) { ShareLink(item: picture.url) }
+            let isSaved = model.areSaved([picture.url]), isSaving = model.savingLater.contains(picture.name)
+            ToolbarItem(placement: .bottomBar) { ShareLink(item: picture.url).disabled(!picture.isHere) }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
-                Button { model.saveToPhotos([picture.url]) } label: {
-                    Label(isSaved ? "Saved to Photos" : "Save to Photos", systemImage: isSaved ? "checkmark" : "square.and.arrow.down")
+                Button { saving = picture.url; model.saveToPhotos([picture.url]) } label: {
+                    Label(isSaved ? "Saved to Photos" : isSaving ? "Saving to Photos" : "Save to Photos", systemImage: isSaved ? "checkmark" : isSaving ? "clock" : "square.and.arrow.down")
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .disabled(isSaved)
+                .disabled(isSaved || isSaving)
             }
             ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItem(placement: .bottomBar) {
@@ -70,212 +125,137 @@ struct PictureViewer: View {
     /// On to the next picture after a deletion, or the one before when it was the last.
     private func leave(_ picture: BirdPicture) {
         let all = model.pictures
-        guard all.count > 1, let index = all.firstIndex(of: picture) else { return dismiss() }
+        guard all.count > 1, let index = all.firstIndex(where: { $0.url == picture.url }) else { return closer.close() }
         withAnimation { model.preview = all[index + 1 < all.count ? index + 1 : index - 1].url }
     }
 
     /// The picture was removed from outside, in the Files app for example.
     private func leaveMissing() {
-        let date = model.preview.flatMap { PictureName.date($0.lastPathComponent) } ?? .now
-        guard let next = model.pictures.first(where: { $0.date <= date }) ?? model.pictures.last else { return dismiss() }
+        guard let gone = model.preview else { return }
+        let date = PictureName.date(gone.lastPathComponent) ?? .now
+        guard let next = model.pictures.first(where: { $0.date <= date }) ?? model.pictures.last else { model.preview = nil; return }
         model.preview = next.url
     }
 }
 
-// MARK: The strip of small pictures
-
-/// Follows the picture on screen; sliding it goes through the pictures quickly.
-private struct Filmstrip: View {
-    let pictures: [BirdPicture]
-    @Binding var current: URL?
-    @State private var position: URL?
-    @State private var isSliding = false
-    private static let size = CGSize(width: 56, height: 38)
-
-    var body: some View {
-        GeometryReader { area in
-            ScrollView(.horizontal) {
-                LazyHStack(spacing: 3) {
-                    ForEach(pictures) { picture in
-                        Button { current = picture.url } label: { StripPicture(picture: picture, isCurrent: picture.url == current) }
-                            .buttonStyle(.plain)
-                            .frame(width: Self.size.width, height: Self.size.height)
-                    }
-                }
-                .scrollTargetLayout()
-            }
-            .contentMargins(.horizontal, max(0, (area.size.width - Self.size.width) / 2), for: .scrollContent)
-            .scrollPosition(id: $position, anchor: .center)
-            .scrollTargetBehavior(.viewAligned)
-            .scrollIndicators(.hidden)
-            // Once the width is known, and again when the device turns.
-            .task(id: area.size.width) {
-                position = nil
-                try? await Task.sleep(for: .milliseconds(50))
-                position = current
-            }
-            .onScrollPhaseChange { _, phase in isSliding = phase == .interacting || phase == .decelerating }
-        }
-        .frame(height: Self.size.height)
-        .onChange(of: position) { if isSliding, let position { current = position } }
-        .onChange(of: current) { if !isSliding { withAnimation(.snappy) { position = current } } }
-        .sensoryFeedback(trigger: position) { _, _ in isSliding ? .selection : nil }
-    }
-}
-
-private struct StripPicture: View {
+/// What's happening to a picture that isn't here yet.
+private struct ArrivalLine: View {
+    @Environment(AppModel.self) private var model
     let picture: BirdPicture
-    let isCurrent: Bool
-    @State private var image: UIImage?
+    let cannotCome: Bool
 
     var body: some View {
-        Color.secondary.opacity(0.2)
-            .overlay { if let image = image ?? Thumbnails.cached(picture.url) { Image(uiImage: image).resizable().scaledToFill() } }
-            .overlay(alignment: .bottomTrailing) {
-                if picture.isVideo { Image(systemName: "play.fill").font(.system(size: 8)).foregroundStyle(.white).shadow(radius: 2).padding(4) }
-            }
-            .clipShape(.rect(cornerRadius: 5))
-            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Color.accentColor, lineWidth: isCurrent ? 2.5 : 0) }
-            .contentShape(.rect)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(picture.spokenName)
-            .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
-            .task(id: picture.url) { image = await Thumbnails.load(picture) }
-    }
-}
-
-// MARK: Video
-
-@MainActor @Observable final class Playback {
-    @ObservationIgnored let player: AVPlayer
-    private(set) var isPlaying = false
-    private(set) var time = 0.0
-    private(set) var duration = 0.0
-    @ObservationIgnored private var observer: Any?
-    @ObservationIgnored private var rate: NSKeyValueObservation?
-    @ObservationIgnored private var resumes = false
-
-    init(url: URL) {
-        player = AVPlayer(url: url)
-        // The camera has no microphone: its videos must not stop the music that's playing.
-        try? AVAudioSession.sharedInstance().setCategory(.ambient)
-        observer = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] now in
-            MainActor.assumeIsolated { self?.update(now.seconds) }
+        Group {
+            if model.link != .online { Text("The camera can't be reached. The full \(picture.isVideo ? "video" : "photo") comes when it's back.") }
+            else if cannotCome { Text("The camera can't send this one. This is its small picture.") }
+            else if model.transfers.file == picture.remote {
+                HStack(spacing: 10) {
+                    Text(model.transfers.sizeText ?? "Downloading…").monospacedDigit()
+                    ProgressView(value: model.transfers.fraction).frame(width: 90)
+                }
+            } else { HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Waiting for the camera…") } }
         }
-        // Separate from the time, which stops being reported just before the end.
-        rate = player.observe(\.rate) { [weak self] player, _ in
-            let playing = player.rate != 0
-            Task { @MainActor in self?.isPlaying = playing }
-        }
+        .font(.footnote).multilineTextAlignment(.center)
+        .padding(.horizontal, 14).padding(.vertical, 8).glassEffect(.regular, in: .capsule)
+        .accessibilityElement(children: .combine)
     }
-
-    isolated deinit { if let observer { player.removeTimeObserver(observer) } }
-
-    private func update(_ now: Double) {
-        if let length = player.currentItem?.duration.seconds, length.isFinite, length != duration { duration = length }
-        if now.isFinite { time = min(now, max(duration, 0)) }
-    }
-
-    func toggle() { player.rate == 0 ? play() : player.pause() }
-
-    func play() {
-        if duration > 0, time > duration - 0.1 { player.seek(to: .zero) }
-        player.play()
-    }
-
-    func rewind() { player.pause(); player.seek(to: .zero) }
-
-    func seek(to seconds: Double) {
-        time = seconds
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-    }
-
-    /// Paused while a finger holds the slider.
-    func scrub(_ holding: Bool) {
-        if holding { resumes = player.rate != 0; player.pause() } else if resumes { play() }
-    }
-}
-
-private struct PlaybackBar: View {
-    let playback: Playback
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button { playback.toggle() } label: {
-                Label(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill")
-                    .labelStyle(.iconOnly).font(.title3).contentTransition(.symbolEffect(.replace))
-                    .frame(width: 44, height: 44).contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            Text(Self.clock(playback.time)).accessibilityHidden(true)
-            Slider(value: Binding { playback.time } set: { playback.seek(to: $0) }, in: 0...max(playback.duration, 0.1)) { playback.scrub($0) }
-                .accessibilityLabel("Position")
-                .accessibilityValue("\(Int(playback.time)) of \(Int(playback.duration)) seconds")
-            Text(Self.clock(playback.duration)).foregroundStyle(.secondary).accessibilityHidden(true)
-        }
-        .font(.footnote).monospacedDigit()
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.leading, 6).padding(.trailing, 18)
-        .glassEffect(.regular, in: .capsule)
-        .frame(maxWidth: 480).padding(.horizontal, 20)
-    }
-
-    private static func clock(_ seconds: Double) -> String { Duration.seconds(seconds).formatted(.time(pattern: .minuteSecond)) }
 }
 
 // MARK: The pages
 
-/// UIKit's own pager, because swiping and zooming have to share the same fingers.
+@MainActor final class ViewerCloser {
+    fileprivate weak var stage: ViewerStage?
+    func close() { stage?.close() }
+}
+
+/// UIKit's own pager, because swiping, zooming and closing have to share the same fingers.
 private struct Pager: UIViewControllerRepresentable {
     let pictures: [BirdPicture]
     @Binding var current: URL?
-    @Binding var playback: Playback?
+    /// The video the player holds.
+    let film: URL?
+    let playback: Playback
+    let camera: CameraClient?
+    let isDark: Bool
+    let anchors: PictureAnchors
+    let closer: ViewerCloser
+    @Binding var isLifted: Bool
     /// True, false, or nil to change from one to the other.
     let showControls: (Bool?) -> Void
+    let onClosed: () -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIViewController(context: Context) -> KeyboardPager {
+    func makeUIViewController(context: Context) -> ViewerStage {
         let pager = KeyboardPager(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 24])
-        pager.dataSource = context.coordinator
-        pager.delegate = context.coordinator
-        pager.step = { [coordinator = context.coordinator] in coordinator.step($0) }
-        pager.playOrPause = { [coordinator = context.coordinator] in coordinator.active?.playback?.toggle() }
-        return pager
+        let coordinator = context.coordinator, stage = ViewerStage(pager: pager)
+        pager.dataSource = coordinator
+        pager.delegate = coordinator
+        pager.step = { [weak coordinator] in coordinator?.step($0) }
+        pager.playOrPause = { [playback] in playback.toggle() }
+        pager.close = { [weak stage] in stage?.close() }
+        // In a Task: the first flight starts while SwiftUI is laying out, when its state must not change.
+        stage.place = { [anchors] in anchors.frame(of: $0) }
+        stage.emptyPlace = { [anchors] url in Task { anchors.lifted = url } }
+        stage.hideControls = { [$isLifted] hides in Task { withAnimation(.easeOut(duration: 0.15)) { $isLifted.wrappedValue = hides } } }
+        stage.isPaging = { [weak coordinator, weak pager] in pager.map { coordinator?.isMoving($0) ?? false } ?? false }
+        stage.onRest = { [weak coordinator, weak stage] in if let stage { coordinator?.refresh(stage) } }
+        stage.onClosed = onClosed
+        closer.stage = stage
+        return stage
     }
 
-    func updateUIViewController(_ pager: KeyboardPager, context: Context) {
+    func updateUIViewController(_ stage: ViewerStage, context: Context) {
         context.coordinator.view = self
-        context.coordinator.refresh(pager, animated: context.transaction.animation != nil)
+        stage.backdropColor = isDark ? .black : .systemBackground
+        context.coordinator.refresh(stage, animated: context.transaction.animation != nil)
     }
-
-    static func dismantleUIViewController(_ pager: KeyboardPager, coordinator: Coordinator) { coordinator.active?.playback?.player.pause() }
 
     @MainActor final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
         var view: Pager
-        private(set) weak var active: PicturePage?
-        /// The list the pager has prepared the neighbours from.
-        private var known: [BirdPicture] = []
-        private var isMoving = false
+        private weak var stage: ViewerStage?
+        /// The pages that exist, by picture.
+        private let pages = NSMapTable<NSURL, PicturePage>.strongToWeakObjects()
+        /// What the pager has prepared on both sides.
+        private var around: [URL?] = []
+        private var isSliding = false, isSwiping = false
 
         init(_ view: Pager) { self.view = view }
 
-        func refresh(_ pager: UIPageViewController, animated: Bool = false) {
-            guard !isMoving, let target = view.pictures.first(where: { $0.url == view.current }) else { return }
+        func isMoving(_ pager: UIPageViewController) -> Bool {
+            if isSliding { return true }
+            // Asked of the scroll view too: should the end of a swipe ever go unreported, the viewer mustn't freeze.
+            let scroll = pager.view.subviews.lazy.compactMap { $0 as? UIScrollView }.first
+            return isSwiping && scroll.map { $0.isTracking || $0.isDragging || $0.isDecelerating } ?? false
+        }
+
+        func refresh(_ stage: ViewerStage, animated: Bool = false) {
+            self.stage = stage
+            let pager = stage.pager, pictures = view.pictures
+            for picture in pictures { pages.object(forKey: picture.url as NSURL)?.update(picture) }
             let shown = pager.viewControllers?.first as? PicturePage
-            let isNew = shown?.picture.url != target.url
-            guard isNew || known != view.pictures else { return }
+            attachFilm(to: shown)
+            guard shown == nil || stage.phase == .resting && !isMoving(pager), let index = pictures.firstIndex(where: { $0.url == view.current }) else { return }
+            let target = pictures[index], isNew = shown?.picture.url != target.url
+            let sides = [index - 1, index + 1].map { pictures.indices.contains($0) ? pictures[$0].url : nil }
+            guard isNew || sides != around && shown?.isZoomed == false else { return }
+            around = sides
             let page = isNew ? makePage(target) : shown!
             let goesBack = shown.map { $0.picture.date < target.date } ?? false  // newest first, as in the grid
-            known = view.pictures
             let slides = animated && isNew && shown != nil
-            isMoving = slides
-            pager.setViewControllers([page], direction: goesBack ? .reverse : .forward, animated: slides) { [weak self, weak pager] _ in
-                guard slides, let self, let pager else { return }
-                isMoving = false
-                refresh(pager)
+            isSliding = slides
+            pager.setViewControllers([page], direction: goesBack ? .reverse : .forward, animated: slides) { [weak self, weak stage] _ in
+                guard slides, let self, let stage else { return }
+                isSliding = false
+                refresh(stage)
             }
-            if isNew { settle(on: page) }
+            if isNew { shown?.resetZoom(); attachFilm(to: page) }
+        }
+
+        /// The one player shows on the page it's meant for, and nowhere else.
+        private func attachFilm(to page: PicturePage?) {
+            for case let other as PicturePage in pages.objectEnumerator() ?? NSEnumerator() where other !== page { other.film.player = nil }
+            page?.film.player = page.map { $0.picture.url == view.film } == true ? view.playback.player : nil
         }
 
         func step(_ offset: Int) {
@@ -283,45 +263,41 @@ private struct Pager: UIViewControllerRepresentable {
             withAnimation { view.current = view.pictures[index + offset].url }
         }
 
-        private func makePage(_ picture: BirdPicture) -> PicturePage { PicturePage(picture) { [weak self] in self?.view.showControls($0) } }
-
-        /// This page is the one being looked at: its video starts, and the one left behind goes back to the beginning.
-        private func settle(on page: PicturePage) {
-            guard page !== active else { return }
-            active?.playback?.rewind()
-            active?.resetZoom()
-            active = page
-            Task {  // SwiftUI may be in the middle of an update
-                guard page === active else { return }
-                view.playback = page.playback
-                if UIAccessibility.isVideoAutoplayEnabled { page.playback?.play() }
-            }
+        private func makePage(_ picture: BirdPicture) -> PicturePage {
+            if let page = pages.object(forKey: picture.url as NSURL) { return page }
+            let page = PicturePage(picture, camera: view.camera) { [weak self] in self?.view.showControls($0) }
+            pages.setObject(page, forKey: picture.url as NSURL)
+            return page
         }
 
         private func neighbour(of page: UIViewController, _ offset: Int) -> UIViewController? {
-            guard let page = page as? PicturePage, let index = view.pictures.firstIndex(of: page.picture), view.pictures.indices.contains(index + offset) else { return nil }
+            guard let page = page as? PicturePage, let index = view.pictures.firstIndex(where: { $0.url == page.picture.url }), view.pictures.indices.contains(index + offset) else { return nil }
             return makePage(view.pictures[index + offset])
         }
         func pageViewController(_ pager: UIPageViewController, viewControllerBefore page: UIViewController) -> UIViewController? { neighbour(of: page, -1) }
         func pageViewController(_ pager: UIPageViewController, viewControllerAfter page: UIViewController) -> UIViewController? { neighbour(of: page, 1) }
 
-        func pageViewController(_ pager: UIPageViewController, willTransitionTo pending: [UIViewController]) { isMoving = true }
+        func pageViewController(_ pager: UIPageViewController, willTransitionTo pending: [UIViewController]) { isSwiping = true }
 
         func pageViewController(_ pager: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted: Bool) {
-            isMoving = false
+            isSwiping = false
             if transitionCompleted, let page = pager.viewControllers?.first as? PicturePage {
+                for case let old as PicturePage in previousViewControllers where old !== page { old.resetZoom() }
+                if let index = view.pictures.firstIndex(where: { $0.url == page.picture.url }) {
+                    around = [index - 1, index + 1].map { view.pictures.indices.contains($0) ? view.pictures[$0].url : nil }
+                }
                 view.current = page.picture.url
-                settle(on: page)
             }
-            refresh(pager)
+            if let stage { refresh(stage) }
         }
     }
 }
 
-/// With a keyboard on the iPad: arrows for the next picture, Space to play.
-private final class KeyboardPager: UIPageViewController {
+/// With a keyboard on the iPad: arrows for the next picture, Space to play, Escape to go back.
+final class KeyboardPager: UIPageViewController {
     var step: (Int) -> Void = { _ in }
     var playOrPause: () -> Void = {}
+    var close: () -> Void = {}
 
     override var canBecomeFirstResponder: Bool { true }
     override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); becomeFirstResponder() }
@@ -331,6 +307,7 @@ private final class KeyboardPager: UIPageViewController {
             UIKeyCommand(title: "Previous Picture", action: #selector(previous), input: UIKeyCommand.inputLeftArrow),
             UIKeyCommand(title: "Next Picture", action: #selector(next(_:)), input: UIKeyCommand.inputRightArrow),
             UIKeyCommand(title: "Play or Pause", action: #selector(play), input: " "),
+            UIKeyCommand(title: "Back to Pictures", action: #selector(back), input: UIKeyCommand.inputEscape),
         ]
         commands.forEach { $0.wantsPriorityOverSystemBehavior = true }
         return commands
@@ -338,113 +315,5 @@ private final class KeyboardPager: UIPageViewController {
     @objc private func previous() { step(-1) }
     @objc private func next(_ sender: Any?) { step(1) }
     @objc private func play() { playOrPause() }
-}
-
-/// A photo or a video that can be zoomed.
-private final class PicturePage: UIViewController, UIScrollViewDelegate {
-    let picture: BirdPicture
-    let playback: Playback?
-    private let showControls: (Bool?) -> Void
-    private let scroll = UIScrollView()
-    private let still = UIImageView()
-    private let film = FilmView()
-    private let content = UIView()
-    private var laidOut = CGSize.zero
-    private var ratio = 16.0 / 9
-
-    init(_ picture: BirdPicture, showControls: @escaping (Bool?) -> Void) {
-        self.picture = picture
-        self.showControls = showControls
-        playback = picture.isVideo ? Playback(url: picture.url) : nil
-        super.init(nibName: nil, bundle: nil)
-    }
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func loadView() {
-        scroll.delegate = self
-        scroll.maximumZoomScale = 6
-        scroll.contentInsetAdjustmentBehavior = .never
-        scroll.showsHorizontalScrollIndicator = false
-        scroll.showsVerticalScrollIndicator = false
-        scroll.decelerationRate = .fast
-        for part in [still, film] {
-            part.frame = content.bounds
-            part.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            content.addSubview(part)
-        }
-        still.contentMode = .scaleAspectFit
-        film.playerLayer.player = playback?.player
-        scroll.addSubview(content)
-
-        let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice))
-        twice.numberOfTapsRequired = 2
-        let once = UITapGestureRecognizer(target: self, action: #selector(tappedOnce))
-        once.require(toFail: twice)
-        scroll.addGestureRecognizer(twice)
-        scroll.addGestureRecognizer(once)
-
-        content.isAccessibilityElement = true
-        content.accessibilityLabel = picture.spokenName
-        content.accessibilityTraits = .image
-        content.accessibilityHint = "Shows or hides the buttons"
-        view = scroll
-    }
-
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        if let small = Thumbnails.cached(picture.url) { show(small) }
-        Task { [weak self, picture] in
-            if Thumbnails.cached(picture.url) == nil, let small = await Thumbnails.load(picture) { self?.show(small) }
-            guard !picture.isVideo else { return }
-            let path = picture.url.path
-            if let full = await Task.detached(priority: .userInitiated, operation: { UIImage(contentsOfFile: path)?.preparingForDisplay() }).value { self?.show(full) }
-        }
-    }
-
-    private func show(_ image: UIImage) {
-        still.image = image
-        guard image.size.height > 0, abs(image.size.width / image.size.height - ratio) > 0.01 else { return }
-        ratio = image.size.width / image.size.height
-        laidOut = .zero
-        view.setNeedsLayout()
-    }
-
-    override func viewDidLayoutSubviews() {
-        super.viewDidLayoutSubviews()
-        let space = scroll.bounds.size
-        guard space != laidOut, space.width > 0, space.height > 0 else { return }
-        laidOut = space
-        scroll.zoomScale = 1
-        let width = min(space.width, space.height * ratio)
-        content.frame = CGRect(x: 0, y: 0, width: width, height: width / ratio)
-        scroll.contentSize = content.frame.size
-        centre()
-        scroll.contentOffset = CGPoint(x: -scroll.contentInset.left, y: -scroll.contentInset.top)
-    }
-
-    private func centre() {
-        let x = max(0, (scroll.bounds.width - content.frame.width) / 2), y = max(0, (scroll.bounds.height - content.frame.height) / 2)
-        scroll.contentInset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
-    }
-
-    func viewForZooming(in scrollView: UIScrollView) -> UIView? { content }
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { centre() }
-    func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) { showControls(false) }
-    func resetZoom() { if isViewLoaded { scroll.zoomScale = 1 } }
-
-    @objc private func tappedOnce() { showControls(nil) }
-
-    /// Fills the screen around the place that was tapped.
-    @objc private func tappedTwice(_ tap: UITapGestureRecognizer) {
-        guard scroll.zoomScale < 1.05 else { return scroll.setZoomScale(1, animated: true) }
-        let fills = max(scroll.bounds.width / content.bounds.width, scroll.bounds.height / content.bounds.height)
-        let scale = min(max(fills, 2), 4), spot = tap.location(in: content)
-        let size = CGSize(width: scroll.bounds.width / scale, height: scroll.bounds.height / scale)
-        scroll.zoom(to: CGRect(x: spot.x - size.width / 2, y: spot.y - size.height / 2, width: size.width, height: size.height), animated: true)
-    }
-}
-
-private final class FilmView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    @objc private func back() { close() }
 }

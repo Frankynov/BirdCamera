@@ -23,7 +23,7 @@ struct CardSection: View {
         }
         Section {
             #if os(iOS)
-            Toggle("Delete once collected", isOn: $deleteFromCamera)
+            Toggle("Delete once collected", isOn: $deleteFromCamera).onChange(of: deleteFromCamera) { if model.link == .online { model.collect() } }
             #endif
             if let left = model.emptying {
                 HStack { ProgressView().controlSize(.small); Text("Deleting, \(left) left…").foregroundStyle(.secondary).monospacedDigit() }

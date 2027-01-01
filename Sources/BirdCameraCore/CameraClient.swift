@@ -31,10 +31,12 @@ public enum CameraError: LocalizedError {
     }
 }
 
-/// The web API of My Naturewatch Camera 1.7. The Pi Zero has one slow core, so requests go one at a time.
+/// The web API of My Naturewatch Camera 1.7. The Pi Zero has one slow core: originals come one at a time (the
+/// collector sees to it), and on a line of their own, so that the small answers never wait behind a video.
 public final class CameraClient: Sendable {
     public let base: URL
     private let session: URLSession
+    private let originals: URLSession
 
     public static func url(from address: String) -> URL? {
         var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -46,12 +48,19 @@ public final class CameraClient: Sendable {
     public init(address: String, configuration: URLSessionConfiguration = .ephemeral) throws {
         guard let url = Self.url(from: address) else { throw CameraError.badAddress }
         base = url
-        configuration.httpMaximumConnectionsPerHost = 1
+        configuration.httpMaximumConnectionsPerHost = 3
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 900
         session = URLSession(configuration: configuration)
+        configuration.httpMaximumConnectionsPerHost = 1
+        originals = URLSession(configuration: configuration)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
+        originals.finishTasksAndInvalidate()
     }
 
     private func send(_ path: String, method: String = "GET", json: Data? = nil, limit: Int64 = 4 << 20) async throws -> Data {
@@ -100,7 +109,26 @@ public final class CameraClient: Sendable {
         return files.sorted { $0.name < $1.name }
     }
 
-    public func download(_ file: RemoteFile) async throws -> Data { try await send("data/\(file.kind.rawValue)/\(file.name)", limit: 512 << 20) }
+    /// The small picture (320 × 180, about 20 KB) that the camera makes of each photo and video.
+    public func preview(of file: RemoteFile) async throws -> Data {
+        try await send("data/\(file.kind.rawValue)/thumb_\((file.name as NSString).deletingPathExtension).jpg", limit: 1 << 20)
+    }
+
+    /// An original, as it arrives. With the `tag` of what's here already, it goes on from `offset`, unless the file has changed.
+    func original(_ file: RemoteFile, from offset: Int64 = 0, tag: String? = nil) -> AsyncThrowingStream<Arrival.Part, any Error> {
+        var request = URLRequest(url: base.appending(path: "data/\(file.kind.rawValue)/\(file.name)"))
+        if offset > 0, let tag {
+            request.setValue("bytes=\(offset)-", forHTTPHeaderField: "Range")
+            request.setValue(tag, forHTTPHeaderField: "If-Range")
+        }
+        return AsyncThrowingStream { parts in
+            let task = originals.dataTask(with: request)
+            task.delegate = Arrival(parts, limit: 512 << 20, resumedAt: offset)
+            parts.onTermination = { _ in task.cancel() }
+            task.resume()
+        }
+    }
+
     /// Asks for the length only, not the file.
     public func size(of file: RemoteFile) async throws -> Int64 {
         var request = URLRequest(url: base.appending(path: "data/\(file.kind.rawValue)/\(file.name)"))
@@ -138,6 +166,57 @@ final class Caution: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             task.cancel()
         }
         lock.withLock { self.watch = watch }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest) async -> URLRequest? { nil }
+}
+
+/// Hands over an original piece by piece, with the same caution.
+final class Arrival: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    enum Part: Sendable {
+        /// Where the pieces that follow belong: 0 when the camera sends everything again.
+        case start(at: Int64, length: Int64?, tag: String?)
+        case bytes(Data)
+    }
+
+    private let parts: AsyncThrowingStream<Part, any Error>.Continuation
+    private let limit: Int64, resumedAt: Int64
+    /// Only used on the session's own queue.
+    private var position: Int64 = 0, end: Int64?
+
+    init(_ parts: AsyncThrowingStream<Part, any Error>.Continuation, limit: Int64, resumedAt: Int64) {
+        self.parts = parts; self.limit = limit; self.resumedAt = resumedAt
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        let http = response as? HTTPURLResponse, length = response.expectedContentLength
+        switch http?.statusCode {
+        case 200: position = 0
+        case 206:
+            // "bytes 500-999/1000". Anything else than what was asked for would put the pieces in the wrong place.
+            guard http?.value(forHTTPHeaderField: "Content-Range")?.hasPrefix("bytes \(resumedAt)-") == true else { return refuse(URLError(.badServerResponse)) }
+            position = resumedAt
+        case let code: return refuse(CameraError.badAnswer(code ?? 0))
+        }
+        end = length >= 0 ? position + length : nil
+        guard end ?? 0 <= limit else { return refuse(CameraError.tooLarge) }
+        parts.yield(.start(at: position, length: end, tag: http?.value(forHTTPHeaderField: "ETag")))
+        return .allow
+    }
+
+    private func refuse(_ error: any Error) -> URLSession.ResponseDisposition { parts.finish(throwing: error); return .cancel }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        position += Int64(data.count)
+        guard position <= end ?? limit else { parts.finish(throwing: CameraError.tooLarge); return dataTask.cancel() }
+        parts.yield(.bytes(data))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let error { parts.finish(throwing: error) }
+        else if let end, position != end { parts.finish(throwing: URLError(.networkConnectionLost)) }
+        else { parts.finish() }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

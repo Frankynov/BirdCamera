@@ -4,21 +4,40 @@ import SwiftUI
 struct PhoneView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var textSize
+    @AppStorage("layout") private var layout = PictureLayout.grid
     @State private var selecting = false
     @State private var confirmsDelete = false
     /// The one picture being deleted from its own menu.
     @State private var deleting: URL?
-    /// The chosen picture, `model.preview`, covers the grid.
-    @State private var viewing = false
-    @Namespace private var zoom
+    @State private var anchors = PictureAnchors()
+    @State private var presses = 0
     @Environment(\.horizontalSizeClass) private var windowWidth
 
     var body: some View {
+        ZStack {
+            pictures.accessibilityHidden(model.preview != nil)
+            // Over the pictures rather than pushed: what's underneath shows while a finger pulls the picture away.
+            if model.preview != nil { PictureViewer(anchors: anchors).transition(.identity) }
+        }
+    }
+
+    private var pictures: some View {
         @Bindable var model = model
-        NavigationStack {
+        return NavigationStack {
             VStack(spacing: 0) {
                 if model.isLive { LivePicture() }
-                if model.days.isEmpty { EmptyPictures() } else { grid }
+                if model.days.isEmpty { EmptyPictures() } else {
+                    ScrollViewReader { scroll in
+                        Group { if layout == .grid { grid } else { list } }
+                            // Behind the viewer, once the picture has settled, so that closing it goes back to the right place.
+                            .task(id: model.preview) {
+                                guard let shown = model.preview else { return }
+                                try? await Task.sleep(for: .milliseconds(450))
+                                if !Task.isCancelled, anchors.frame(of: shown) == nil { scroll.scrollTo(shown, anchor: .center) }
+                            }
+                            .onChange(of: anchors.lifted) { _, url in if let url, anchors.frame(of: url) == nil { scroll.scrollTo(url, anchor: .center) } }
+                    }
+                }
             }
             .navigationTitle("Pictures")
             .navigationSubtitle(model.shortStatus)
@@ -26,12 +45,6 @@ struct PhoneView: View {
             .toolbar { toolbar }
             .safeAreaInset(edge: .bottom) { if !selecting { bottomBar } }
             .navigationDestination(isPresented: showsSettings(wide: false)) { SettingsPage() }
-            .navigationDestination(isPresented: $viewing) {
-                if let shown = model.preview {
-                    // Grows out of the picture tapped, and goes back into the one on screen at the end.
-                    PictureViewer().navigationTransition(.zoom(sourceID: shown, in: zoom))
-                }
-            }
         }
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
         .sheet(isPresented: $model.asksCardSize) { CardSizeQuestion().environment(model) }
@@ -48,7 +61,12 @@ struct PhoneView: View {
         if selecting {
             ToolbarItem(placement: .topBarTrailing) { Button("Done", role: .confirm) { endSelecting() } }
             ToolbarItem(placement: .bottomBar) {
-                ShareLink(items: model.pictures.map(\.url).filter(model.selection.contains)).disabled(model.selection.isEmpty)
+                if model.onlyOnCamera(model.selection).isEmpty {
+                    ShareLink(items: model.pictures.map(\.url).filter(model.selection.contains)).disabled(model.selection.isEmpty)
+                } else {
+                    // They have to be here to be shared.
+                    Button { model.download(model.selection) } label: { Label("Download", systemImage: "arrow.down.circle") }.disabled(model.link != .online)
+                }
             }
             ToolbarItem(placement: .bottomBar) {
                 Button { model.saveToPhotos(model.selection); endSelecting() } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
@@ -78,47 +96,62 @@ struct PhoneView: View {
     }
 
     private var grid: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 300 : 160, maximum: textSize.isAccessibilitySize ? 420 : 280), spacing: 10)], alignment: .leading, spacing: 12) {
-                    ForEach(model.days) { day in
-                        Section {
-                            ForEach(day.pictures) { tile($0) }
-                        } header: {
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(day.day, format: .dateTime.weekday(.wide).day().month(.wide)).font(.title3.weight(.semibold))
-                                Text("\(day.pictures.count)").foregroundStyle(.secondary).monospacedDigit()
-                                Spacer()
-                            }
-                            .padding(.top, 8).padding(.leading, 3)
-                        }
-                    }
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 300 : 160, maximum: textSize.isAccessibilitySize ? 420 : 280), spacing: 10)], alignment: .leading, spacing: 12) {
+                Section {} header: { PicturesHeader(layout: $layout).padding(.horizontal, 3) }
+                ForEach(model.days) { day in
+                    Section {
+                        ForEach(day.pictures) { tile($0) }
+                    } header: { DayTitle(day: day).padding(.top, 8).padding(.leading, 3) }
                 }
-                .padding(.horizontal, 12).padding(.bottom, 12)
             }
-            .refreshable { model.checkNow(); try? await Task.sleep(for: .seconds(1)) }
-            // Behind the viewer, so that closing it goes back to the right place.
-            .onChange(of: model.preview) { if viewing, let shown = model.preview { scroll.scrollTo(shown) } }
+            .padding(.horizontal, 12).padding(.bottom, 12)
         }
+        .refreshable { await refresh() }
     }
 
-    private func tile(_ picture: BirdPicture) -> some View {
-        PictureTile(picture: picture, isSelected: model.selection.contains(picture.url),
-                    isSaved: model.savedToPhotos.contains(picture.url.lastPathComponent), isSelecting: selecting, zoom: zoom) { model.saveToPhotos([picture.url]) }
-            .onTapGesture {
-                if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url; viewing = true }
+    private var list: some View {
+        @Bindable var model = model
+        return List(selection: $model.selection) {
+            PicturesHeader(layout: $layout)
+                .listRowInsets(EdgeInsets(top: 0, leading: 15, bottom: 0, trailing: 15))  // in the same place as above the grid
+                .listRowSeparator(.hidden).listRowBackground(Color.clear).selectionDisabled()
+            ForEach(model.days) { day in
+                Section {
+                    ForEach(day.pictures) { row($0) }
+                } header: { DayTitle(day: day).listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 6, trailing: 16)) }
             }
-            .accessibilityAction(named: "Delete") { deleting = picture.url }
-            .contextMenu {
-                if !model.areSaved([picture.url]) {
-                    Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
-                }
-                ShareLink(item: picture.url)
-                Divider()
-                Button(role: .destructive) { deleting = picture.url } label: { Label("Delete", systemImage: "trash") }
-            }
-            .modifier(DeleteDialog(isPresented: Binding(get: { deleting == picture.url }, set: { if !$0, deleting == picture.url { deleting = nil } }), urls: [picture.url]))
+        }
+        .listStyle(.plain).listSectionSpacing(0).environment(\.defaultMinListRowHeight, 10)
+        .environment(\.editMode, .constant(selecting ? .active : .inactive))
+        .refreshable { await refresh() }
     }
+
+    private func refresh() async { model.checkNow(); try? await Task.sleep(for: .seconds(1)) }
+
+    private func tile(_ picture: BirdPicture) -> some View {
+        PictureTile(picture: picture, isSelected: selecting && model.selection.contains(picture.url),
+                    isSaved: model.savedToPhotos.contains(picture.name), isSelecting: selecting, anchors: anchors) { model.saveToPhotos([picture.url]) }
+            .onTapGesture { if selecting { model.selection.formSymmetricDifference([picture.url]) } else { model.preview = picture.url } }
+            .modifier(actions(on: picture))
+    }
+
+    private func row(_ picture: BirdPicture) -> some View {
+        PictureRow(picture: picture, anchors: anchors)
+            // While selecting, the list's own selection takes the tap.
+            .gesture(TapGesture().onEnded { model.preview = picture.url }, including: selecting ? .subviews : .all)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                // Not the destructive role: it would take the row away before the question is answered.
+                Button { deleting = picture.url } label: { Label("Delete", systemImage: "trash") }.tint(.red)
+            }
+            .swipeActions(edge: .leading) {
+                if !model.areSaved([picture.url]) { Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }.tint(.accentColor) }
+            }
+            .modifier(actions(on: picture))
+    }
+
+    private func actions(on picture: BirdPicture) -> PictureActions { PictureActions(picture: picture, deleting: $deleting) }
 
     private var bottomBar: some View {
         VStack(spacing: 8) {
@@ -127,7 +160,12 @@ struct PhoneView: View {
             } else if let warning = model.card?.warning {
                 Button { model.showsSettings = true } label: { ProblemBanner(text: warning) }.buttonStyle(.plain).accessibilityHint("Opens the settings")
             }
-            Button { model.isCapturing ? model.stop() : model.start(model.mode) } label: {
+            if model.transfers.file != nil {
+                TransferLine(transfers: model.transfers)
+                    .font(.footnote).padding(.horizontal, 14).padding(.vertical, 8).glassEffect(.regular, in: .capsule)
+                    .transition(.opacity)
+            }
+            Button { presses += 1; model.isCapturing ? model.stop() : model.start(model.mode) } label: {
                 Label(model.isCapturing ? "Stop" : model.mode.startTitle, systemImage: model.isCapturing ? "stop.fill" : "record.circle")
                     .font(.headline).frame(minWidth: 180).padding(.vertical, 6)
             }
@@ -136,7 +174,8 @@ struct PhoneView: View {
         }
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)  // as the system does for its own bars: beyond, it hides the pictures
         .padding(.horizontal, 16).padding(.bottom, 8)
-        .sensoryFeedback(.impact, trigger: model.isCapturing)
+        .sensoryFeedback(.impact, trigger: presses)
+        .animation(.snappy, value: model.transfers.file == nil)
     }
 }
 
@@ -148,6 +187,28 @@ struct ProblemBanner: View {
     }
 }
 
+/// The menu of a picture, in the grid as in the list, and the question before it's deleted.
+private struct PictureActions: ViewModifier {
+    @Environment(AppModel.self) private var model
+    let picture: BirdPicture
+    @Binding var deleting: URL?
+
+    func body(content: Content) -> some View {
+        content
+            .accessibilityAction(named: "Delete") { deleting = picture.url }
+            .contextMenu {
+                if !model.areSaved([picture.url]) {
+                    Button { model.saveToPhotos([picture.url]) } label: { Label("Save to Photos", systemImage: "square.and.arrow.down") }
+                }
+                if picture.isHere { ShareLink(item: picture.url) }
+                else { Button { model.download([picture.url]) } label: { Label("Download Now", systemImage: "arrow.down.circle") }.disabled(model.link != .online) }
+                Divider()
+                Button(role: .destructive) { deleting = picture.url } label: { Label("Delete", systemImage: "trash") }
+            }
+            .modifier(DeleteDialog(isPresented: Binding(get: { deleting == picture.url }, set: { if !$0, deleting == picture.url { deleting = nil } }), urls: [picture.url]))
+    }
+}
+
 /// Attached to what was tapped: iOS opens it from there.
 struct DeleteDialog: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -156,15 +217,29 @@ struct DeleteDialog: ViewModifier {
     var onDelete: () -> Void = {}
 
     func body(content: Content) -> some View {
-        let choice = model.areOnCamera(urls), items = urls.count == 1 ? "Delete" : "Delete \(urls.count) Items"
-        content.confirmationDialog(choice ? "\(items) from:" : "Delete from this \(deviceName)?", isPresented: $isPresented, titleVisibility: .visible) {
-            if choice {
+        let remote = isPresented ? model.onlyOnCamera(urls).count : 0, isRemote = remote > 0 && remote == urls.count
+        // Without the camera, only what's here can go.
+        let choice = model.areOnCamera(urls), count = choice || isRemote ? urls.count : urls.count - remote
+        let items = count == 1 ? (urls.count == 1 ? "Delete" : "Delete 1 Item") : "Delete \(count) Items"
+        content.confirmationDialog(isRemote ? "\(items) from the camera?" : choice ? "\(items) from:" : "Delete from this \(deviceName)?", isPresented: $isPresented, titleVisibility: .visible) {
+            if isRemote {
+                if model.link == .online { Button("Delete from Camera", role: .destructive) { model.trashHereAndOnCamera(urls); onDelete() } }
+            } else if choice {
                 Button("\(deviceName) and Camera", role: .destructive) { model.trashHereAndOnCamera(urls); onDelete() }
                 Button("\(deviceName) Only", role: .destructive) { model.trash(urls); onDelete() }
             } else {
                 Button(items, role: .destructive) { model.trash(urls); onDelete() }
             }
-        } message: { Text("Copies saved to Photos or on other devices stay there.") }
+        } message: {
+            if isRemote {
+                Text(model.link == .online ? (remote == 1 ? "It isn't on this \(deviceName) yet, so this can't be undone." : "They aren't on this \(deviceName) yet, so this can't be undone.")
+                     : "The camera can't be reached right now.")
+            } else if remote > 0, choice {
+                Text("\(remote) of them \(remote == 1 ? "isn't" : "aren't") on this \(deviceName) yet: deleting from the camera can't be undone.")
+            } else if remote > 0 {
+                Text("The camera can't be reached right now, so the \(remote) \(remote == 1 ? "item that is" : "items that are") only there will stay.")
+            } else { Text("Copies saved to Photos or on other devices stay there.") }
+        }
     }
 }
 

@@ -11,7 +11,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: ADA74ZS6AG
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.8.0"
+    MARKETING_VERSION: "0.9.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     ENABLE_PREVIEWS: NO
@@ -45,6 +45,8 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # The pictures show in the Files app.
         UIFileSharingEnabled: true
+        # Otherwise animations stay at 60 images a second on the iPhones that can do 120.
+        CADisableMinimumFrameDurationOnPhone: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: { UIColorName: Launch }
         UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false }

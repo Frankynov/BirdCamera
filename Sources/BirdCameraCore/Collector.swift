@@ -1,70 +1,249 @@
-import CryptoKit
 import Foundation
 
 public enum CollectError: LocalizedError {
-    case folderMissing, copyDiffers
+    case folderMissing, copyDiffers, noRoom
     public var errorDescription: String? {
         switch self {
         case .folderMissing: "The picture folder isn't available. If it's on a network drive, connect to it first. Otherwise, choose it again in Settings."
         case .copyDiffers: "A copy didn't match the original, so the picture stays on the camera."
+        case .noRoom: "There's no room left here for more pictures. The others stay on the camera."
         }
     }
 }
 
-/// Copies files from the camera, reads each copy back, and only then deletes the original.
+/// Copies originals from the camera one at a time, reads each copy back, and only then deletes the original.
+/// What someone is waiting for goes first: the one on its way is put aside and goes on later from where it was.
 public actor Collector {
     public struct Result: Equatable, Sendable {
         public var collected = 0, waiting = 0
         public init(collected: Int = 0, waiting: Int = 0) { self.collected = collected; self.waiting = waiting }
     }
 
+    public struct Progress: Equatable, Sendable {
+        public let file: RemoteFile
+        public let received: Int64
+        public let length: Int64?
+        /// This one included.
+        public let left: Int
+        public var fraction: Double { length.map { $0 > 0 ? min(1, Double(received) / Double($0)) : 0 } ?? 0 }
+    }
+
     private var firstSeen: [RemoteFile: Date] = [:]
     private var done: Set<RemoteFile> = []
     private var attempts: [RemoteFile: Int] = [:]
-    /// Too large to be a picture or a clip: never asked for again.
+    /// Not asked for again: too large to be a picture or a clip, or it failed three times.
     private var refused: Set<RemoteFile> = []
-    /// The camera lists a picture while it's still writing it and its thumbnail.
+    private var failures: [RemoteFile: Int] = [:]
+    /// Came whole, but isn't a whole video: the length it had.
+    private var cut: [RemoteFile: Int64] = [:]
+    /// Where its transfer broke off the last time.
+    private var broken: [RemoteFile: Int64] = [:]
+    /// The camera lists its newest picture while it's still writing it.
     private let settleTime: TimeInterval
+
+    /// Still to be looked at, in order.
+    private var queue: [RemoteFile] = []
+    private var settling = 0
+    /// What was here when the queue was made: those only have to be checked and deleted on the camera.
+    private var local: Set<String> = []
+    private var deletes = false
+    /// What someone is waiting for, the last asked for first.
+    private var wanted: [RemoteFile] = []
+    private var incoming: [RemoteFile: Incoming] = [:]
+    private var current: RemoteFile?
+    private var transfer: Task<Void, any Error>?
 
     public init(settleTime: TimeInterval = 5) { self.settleTime = settleTime }
 
-    public func collect(_ files: [RemoteFile], from camera: CameraClient, into folder: PictureFolder, deleteFromCamera: Bool,
-                        now: Date = .now, onCollected: @Sendable (Int) async -> Void = { _ in }) async throws -> Result {
-        let listed = Set(files)
+    // MARK: What to collect
+
+    /// What the camera has now. While collecting is going on, this changes what comes next.
+    public func offer(_ files: [RemoteFile], into folder: PictureFolder, deleteFromCamera: Bool, now: Date = .now) {
+        let listed = Set(files), here = Set(folder.names())
+        local = here
+        deletes = deleteFromCamera
         firstSeen = firstSeen.filter { listed.contains($0.key) }
         done.formIntersection(listed)
         attempts = attempts.filter { listed.contains($0.key) }
-        guard !files.isEmpty else { return Result() }
+        for (file, one) in incoming where !listed.contains(file) && file != current { one.abandon(); incoming[file] = nil }
+        wanted.removeAll { !listed.contains($0) }
+
+        // It writes one at a time, so only the newest of each kind can be unfinished.
+        let newest = Set(MediaKind.allCases.compactMap { kind in files.filter { $0.kind == kind }.max { $0.name < $1.name } })
+        settling = 0
+        // Photos first: they're twenty times smaller. Then the newest first, as in the window.
+        queue = files.sorted { ($0.kind == .photos ? 1 : 0, $0.name) > ($1.kind == .photos ? 1 : 0, $1.name) }.filter { file in
+            if refused.contains(file) || file == current { return false }
+            // Pictures stay on the camera and this one is here: a copy only gets its name once verified, so don't ask about it.
+            if !deleteFromCamera, here.contains(file.name) { return false }
+            if newest.contains(file), PictureName.date(file.name).map({ now.timeIntervalSince($0) < 60 }) ?? true {
+                if firstSeen[file] == nil { firstSeen[file] = now }
+                if now.timeIntervalSince(firstSeen[file]!) < settleTime { settling += 1; return false }
+            }
+            return true
+        }
+    }
+
+    /// For someone who opens it now. Nil if it can't be written here.
+    public func want(_ file: RemoteFile, in folder: PictureFolder) -> Incoming? {
+        guard !refused.contains(file), folder.size(of: file.name) == nil, let one = try? arriving(file, in: folder) else { return nil }
+        wanted.removeAll { $0 == file }
+        wanted.insert(file, at: 0)
+        // Each one that has begun keeps a file open, and there's a limit: only the latest go on from where they were.
+        for old in wanted.dropFirst(8) where old != current { incoming.removeValue(forKey: old)?.abandon() }
+        if file != current {
+            if !queue.contains(file) { queue.append(file) }
+            transfer?.cancel()
+        }
+        return one
+    }
+
+    /// Before the others, in this order, but after what's on its way.
+    public func prefer(_ files: [RemoteFile]) {
+        wanted = files + wanted.filter { !files.contains($0) }
+        queue += files.filter { $0 != current && !queue.contains($0) && !refused.contains($0) }
+    }
+
+    /// It was deleted here: what has arrived goes, and it isn't fetched again.
+    public func forget(_ files: [RemoteFile]) {
+        for file in files {
+            queue.removeAll { $0 == file }
+            wanted.removeAll { $0 == file }
+            incoming.removeValue(forKey: file)?.abandon()
+            if file == current { transfer?.cancel() }
+        }
+    }
+
+    private func arriving(_ file: RemoteFile, in folder: PictureFolder) throws -> Incoming {
+        if let one = incoming[file] { return one }
+        let one = try Incoming(file, in: folder)
+        incoming[file] = one
+        return one
+    }
+
+    private var toFetch: Int { queue.count { !local.contains($0.name) } }
+
+    private func next() -> RemoteFile? {
+        let file = wanted.first(where: queue.contains) ?? queue.first
+        queue.removeAll { $0 == file }
+        return file
+    }
+
+    // MARK: Collecting
+
+    public func collect(_ files: [RemoteFile], from camera: CameraClient, into folder: PictureFolder, deleteFromCamera: Bool, now: Date = .now,
+                        onProgress: @escaping @Sendable (Progress) async -> Void = { _ in },
+                        onCollected: @Sendable (RemoteFile) async -> Void = { _ in }, onDeleted: @Sendable (RemoteFile) async -> Void = { _ in }) async throws -> Result {
+        guard !files.isEmpty || !queue.isEmpty else { return Result() }
         guard folder.isAvailable else { throw CollectError.folderMissing }
+        offer(files, into: folder, deleteFromCamera: deleteFromCamera, now: now)
 
         var result = Result()
-        for file in files {
+        var trouble: CollectError?
+        defer { current = nil }
+        while let file = next() {
             try Task.checkCancellation()
-            if refused.contains(file) { continue }
-            // Pictures stay on the camera and this one is here: a copy only gets its name once verified, so don't ask about it.
-            if !deleteFromCamera, Self.isStored(file.name, in: folder) { continue }
-            if firstSeen[file] == nil { firstSeen[file] = now }
-            if now.timeIntervalSince(firstSeen[file]!) < settleTime { result.waiting += 1; continue }
+            current = file
+            let here = folder.size(of: file.name)
+            // Taken away since, in the Finder for instance: the camera has the only one left, so it's as new.
+            if here == nil { done.remove(file) }
             // Collected earlier, when pictures stayed on the camera: no need to fetch it again before deleting it there.
-            if !done.contains(file), let here = folder.size(of: file.name), let there = try? await camera.size(of: file), here == there { done.insert(file) }
+            if !done.contains(file), let here, let there = try? await camera.size(of: file), here == there { done.insert(file) }
             if !done.contains(file) {
-                let data: Data
-                // Gone since the list was made: another device has just collected it.
-                do { data = try await camera.download(file) } catch CameraError.badAnswer(404) { continue } catch CameraError.tooLarge { refused.insert(file); continue }
-                guard Self.isComplete(data, name: file.name) else { result.waiting += 1; continue }
-                try Self.store(data, name: file.name, in: folder)
+                do {
+                    guard try await fetch(file, from: camera, into: folder, onProgress: onProgress) else { result.waiting += 1; continue }
+                } catch CameraError.badAnswer(404) {  // gone since the list was made: another device has just collected it
+                    incoming.removeValue(forKey: file)?.abandon()
+                    continue
+                } catch CameraError.badAnswer(416) {  // shorter than what had arrived: start again next time
+                    incoming.removeValue(forKey: file)?.abandon()
+                    result.waiting += 1
+                    failed(file)
+                    continue
+                } catch CameraError.tooLarge {
+                    refused.insert(file)
+                    incoming.removeValue(forKey: file)?.abandon()
+                    continue
+                } catch let error where error is CameraError || (error as? CollectError) == .copyDiffers {  // the others still can
+                    incoming.removeValue(forKey: file)?.abandon()
+                    if failed(file) { trouble = error as? CollectError } else { result.waiting += 1 }
+                    continue
+                } catch is CancellationError where !Task.isCancelled {  // something more urgent, or deleted meanwhile
+                    if incoming[file] != nil, !queue.contains(file) { queue.insert(file, at: 0) }
+                    continue
+                }
                 done.insert(file)
                 result.collected += 1
-                await onCollected(result.collected)
+                await onCollected(file)
             }
+            wanted.removeAll { $0 == file }
             // The server can report an error although the file is gone: the next list tells. Three tries at most.
-            if deleteFromCamera, attempts[file, default: 0] < 3 {
+            if deletes, attempts[file, default: 0] < 3 {
                 attempts[file, default: 0] += 1
-                do { try await camera.delete(file) } catch is CameraError {}
+                do { try await camera.delete(file); await onDeleted(file) } catch is CameraError {}
             }
         }
+        if let trouble { throw trouble }
+        result.waiting += settling
         return result
     }
+
+    /// True once it's given up, until the app starts again.
+    @discardableResult private func failed(_ file: RemoteFile) -> Bool {
+        failures[file, default: 0] += 1
+        guard failures[file]! >= 3 else { return false }
+        refused.insert(file)
+        wanted.removeAll { $0 == file }
+        return true
+    }
+
+    /// False if the camera hadn't finished writing it.
+    private func fetch(_ file: RemoteFile, from camera: CameraClient, into folder: PictureFolder, onProgress: @escaping @Sendable (Progress) async -> Void) async throws -> Bool {
+        let one = try arriving(file, in: folder)
+        // Asked for while this one was being looked at.
+        if let first = wanted.first, first != file, queue.contains(first) { throw CancellationError() }
+        // A task of its own, which `want` can stop without stopping the collecting.
+        let task = Task.detached { [weak self] in
+            var told = ContinuousClock.now - .seconds(1)
+            guard one.length.map({ one.received < $0 }) ?? true else { return }  // stopped just as the last piece came
+            for try await part in camera.original(file, from: one.received, tag: one.tag) {
+                switch part {
+                case .start(let offset, let length, let tag): try one.begin(at: offset, length: length, tag: tag)
+                case .bytes(let data): try one.append(data)
+                }
+                if ContinuousClock.now - told > .milliseconds(100) {
+                    told = .now
+                    await onProgress(Progress(file: file, received: one.received, length: one.length, left: (self?.toFetch ?? 0) + 1))
+                }
+            }
+            try Task.checkCancellation()
+        }
+        transfer = task
+        defer { transfer = nil }
+        do { try await withTaskCancellationHandler { try await task.value } onCancel: { task.cancel() } } catch {
+            // A stream that is cancelled ends quietly, and a request with its own error.
+            if task.isCancelled { throw CancellationError() }
+            // No room, or the disk went away for a moment: this one can't be written to any more.
+            if !(error is URLError), !(error is CameraError) { incoming.removeValue(forKey: file)?.abandon() }
+            // At the same place as before, although the camera answers: it can't read the rest of it. The others still can come.
+            if error is URLError, broken.updateValue(one.received, forKey: file) == one.received, (try? await camera.size(of: file)) != nil {
+                throw CameraError.badAnswer(200)
+            }
+            throw error
+        }
+        defer { if incoming[file] === one { incoming[file] = nil } }
+        do {
+            if try await Task.detached(operation: { try one.finish(in: folder) }).value { return true }
+            // The same length as before: a battery that died while the camera was writing leaves such a file, which will never be whole.
+            if cut.updateValue(one.received, forKey: file) == one.received { failed(file) }
+            return false
+        } catch {
+            if one.state == .abandoned, !(error is CollectError) { throw CancellationError() }  // deleted here at the last moment
+            throw error
+        }
+    }
+
+    // MARK: Emptying the card
 
     /// Deletes pictures from the camera, and nothing here. One that has a copy here goes only if both are as long;
     /// one that has none goes only if it's `unwanted`. Answers with how many were kept.
@@ -79,59 +258,14 @@ public actor Collector {
                 } else if !unwanted.contains(file.name) { kept += 1; continue }
                 try await camera.delete(file)
             } catch CameraError.badAnswer(404) {  // another device was faster
-            } catch is CameraError { kept += 1; continue }
+            } catch is CameraError {
+                // It can report an error although the file is gone.
+                guard case CameraError.badAnswer(404)? = await error(of: { _ = try await camera.size(of: file) }) else { kept += 1; continue }
+            }
             await onDeleted(file)
         }
         return kept
     }
 
-    static func isStored(_ name: String, in folder: PictureFolder) -> Bool {
-        FileManager.default.fileExists(atPath: folder.url.appending(path: name).path)
-    }
-
-    static func store(_ data: Data, name: String, in folder: PictureFolder) throws {
-        let files = FileManager.default, wanted = SHA256.hash(data: data)
-        let part = folder.url.appending(path: ".\(name).part")
-        defer { try? files.removeItem(at: part) }
-        // In a shared folder, someone could have left a link of that name, leading to another file.
-        try? files.removeItem(at: part)
-        try data.write(to: part, options: .withoutOverwriting)
-        let handle = try FileHandle(forUpdating: part)
-        try handle.synchronize()
-        _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
-        let copy = try handle.readToEnd() ?? Data()
-        try handle.close()
-        guard SHA256.hash(data: copy) == wanted else { throw CollectError.copyDiffers }
-
-        let stem = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
-        var target = folder.url.appending(path: name), number = 2
-        while files.fileExists(atPath: target.path) {
-            if let existing = try? Data(contentsOf: target), SHA256.hash(data: existing) == wanted { return }
-            target = folder.url.appending(path: "\(stem)_\(number).\(ext)")
-            number += 1
-        }
-        try files.moveItem(at: part, to: target)
-    }
-
-    static func isComplete(_ data: Data, name: String) -> Bool {
-        if name.hasSuffix(".jpg") {
-            return data.count > 4 && data.starts(with: [0xFF, 0xD8]) && data.suffix(2).elementsEqual([0xFF, 0xD9])
-        }
-        // mp4: a chain of blocks that must end exactly at the end of the file.
-        let bytes = [UInt8](data)
-        var position = 0, kinds: Set<String> = []
-        func number(_ at: Int, _ count: Int) -> UInt64 { bytes[at..<at + count].reduce(0) { $0 << 8 | UInt64($1) } }
-        while position < bytes.count {
-            guard position + 8 <= bytes.count else { return false }
-            var length = number(position, 4)
-            if length == 1 {
-                guard position + 16 <= bytes.count else { return false }
-                length = number(position + 8, 8)
-            } else if length == 0 { length = UInt64(bytes.count - position) }
-            guard length >= 8, length <= UInt64(bytes.count - position) else { return false }
-            kinds.insert(String(decoding: bytes[position + 4..<position + 8], as: UTF8.self))
-            position += Int(length)
-        }
-        return kinds.isSuperset(of: ["moov", "mdat"])
-    }
+    private static func error(of action: () async throws -> Void) async -> (any Error)? { do { try await action(); return nil } catch { return error } }
 }

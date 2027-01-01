@@ -13,13 +13,15 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 
 /// Asks the camera as little as possible: two tiny requests every 15 to 30 seconds while the window is visible,
 /// every 2 minutes while it's hidden (on the iPhone: not at all), and nothing once the app is closed.
+/// The originals come one at a time, on their own: neither a check nor a hidden window interrupts them.
 @MainActor @Observable final class AppModel {
     enum Link { case connecting, online, offline }
 
     private(set) var link = Link.connecting
     private(set) var session: CaptureSession?
+    /// Everything here, and everything that's still only on the camera.
     private(set) var days: [PictureDay] = []
-    private(set) var collecting = false
+    let transfers = Transfers()
     private(set) var lastCollected: Date?
     private(set) var problem: String? {
         didSet { if let problem, problem != oldValue { AccessibilityNotification.Announcement(problem).post() } }
@@ -34,6 +36,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     /// What the camera is set to; nil until it has been asked.
     private(set) var settings: CameraSettings?
     private(set) var savedToPhotos = Set(Settings.savedToPhotos)
+    /// Asked for before they were here: added to Photos as they arrive.
+    private(set) var savingLater: Set<String> = []
     private(set) var mode = Settings.mode
     /// Every picture on the camera's card, as of the last check.
     private(set) var onCamera: [RemoteFile] = []
@@ -51,15 +55,20 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     /// How many are still to be deleted from the camera, while that's going on.
     private(set) var emptying: Int?
     var selection: Set<URL> = []
-    /// On the iPhone, the picture in the viewer, or the last one that was.
+    /// The picture in the viewer.
     var preview: URL?
+    /// Some of them are only on the camera, so deleting them can't be undone.
+    var confirmsDeletion: Set<URL> = []
     var showsSettings = false
     var findsCamera = false
 
     #if os(macOS)
     @ObservationIgnored weak var undoManager: UndoManager?
+    /// While they're shown as a list: in its own order, which the viewer follows.
+    var listed: [BirdPicture]?
+    var inOrder: [BirdPicture] { listed ?? pictures }
     #endif
-    @ObservationIgnored private var camera: CameraClient?
+    @ObservationIgnored private(set) var camera: CameraClient?
     @ObservationIgnored private var collector = Collector()
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var liveLoop: Task<Void, Never>?
@@ -74,9 +83,23 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     @ObservationIgnored private var measured: [RemoteFile]?
     @ObservationIgnored private var deleting: Task<Void, Never>?
     @ObservationIgnored private var deletions = 0
+    /// Gone from the camera, until a list made since confirms it.
+    @ObservationIgnored private var deletedThere: Set<String> = []
+    @ObservationIgnored private var collecting: Task<Void, Never>?
+    /// Something was added since the collecting last looked at everything.
+    @ObservationIgnored private var hasMore = false
+    @ObservationIgnored private var wasInterrupted = false
+    @ObservationIgnored private var preparing: Task<Void, Never>?
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    @ObservationIgnored private var isStale = false
 
     var isCapturing: Bool { session?.isCapturing ?? false }
     var pictures: [BirdPicture] { days.flatMap(\.pictures) }
+    /// "14 photos, 73 videos"
+    var countText: String {
+        let all = pictures, videos = all.count(where: \.isVideo)
+        return [(all.count - videos, "photo"), (videos, "video")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: ", ")
+    }
     var folder: PictureFolder { PictureFolder(URL(filePath: Settings.folder, directoryHint: .isDirectory)) }
 
     var status: String {
@@ -111,6 +134,12 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         if Settings.folder == Settings.defaultFolder {
             try? FileManager.default.createDirectory(atPath: Settings.folder, withIntermediateDirectories: true)
         }
+        #if os(macOS)
+        let folder = folder
+        Task.detached { folder.cleanUp() }  // a network drive can take its time
+        #else
+        folder.cleanUp()  // takes everything, so before any download
+        #endif
         reload()
         reconnect()
     }
@@ -118,8 +147,11 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     /// After a start or a change of settings.
     func reconnect() {
         stopLive()
+        stopCollecting()
+        collecting = nil
         camera = try? CameraClient(address: Settings.address)
         collector = Collector()
+        savingLater = []
         session = nil
         settings = nil
         restored = false
@@ -127,6 +159,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         cardBytes = nil
         sizes = [:]
         measured = nil
+        reload()
         link = .connecting
         problem = camera == nil ? CameraError.badAddress.localizedDescription : nil
         checkNow()
@@ -137,11 +170,12 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         reconnect()
     }
 
-    func checkNow() {
+    func checkNow(after delay: Double = 0) {
         let previous = loop
         previous?.cancel()
         loop = Task {
             await previous?.value  // one conversation with the camera at a time
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(1)) }
             while !Task.isCancelled {
                 await check()
                 try? await Task.sleep(for: .seconds(pause), tolerance: .seconds(2))
@@ -153,12 +187,14 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     func suspend() {
         stopLive()
         loop?.cancel()
+        stopCollecting()
         isVisible = false
     }
 
     private var pause: Double {
         if filesWaiting { return 6 }
         if !isVisible { return 120 }
+        if link == .offline { return 8 }  // someone is waiting for it
         return isCapturing ? 15 : 30
     }
 
@@ -170,7 +206,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 
     private func check() async {
         guard let camera else { return }
-        let files: [RemoteFile], changesBefore = changes, removed = Settings.removedHere
+        let changesBefore = changes
         do {
             var now = try await camera.captureSession()
             // The camera forgets its settings, and that it was capturing, when its battery is changed.
@@ -182,60 +218,162 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
                 }
                 if Settings.resume, changes == changesBefore, let mode = CaptureMode(stored: Settings.wanted) { now = try await camera.start(mode) }
             }
-            let listed = try await camera.files()
+            let listed = try await files(of: camera)
             guard !Task.isCancelled else { return }
-            if onCamera != listed { onCamera = listed }
-            files = listed.filter { !removed.contains($0.name) }
+            let names = Set(listed.map(\.name)), gone = deletedThere.subtracting(names)
+            if !Settings.unwantedThere.isSubset(of: names) { Settings.unwantedThere.formIntersection(names) }
+            if !gone.isEmpty { Settings.removedHere.subtract(gone); deletedThere.subtract(gone) }
+            if onCamera != listed { onCamera = listed; await reload().value }
+            guard !Task.isCancelled else { return }
             // Capture may have been started or stopped from another device: that's what to go back to after a battery change.
             if !now.hasJustBooted, changes == changesBefore { Settings.wanted = now.capture?.rawValue ?? "" }
             if changes == changesBefore { session = now }
             link = .online
+            collect()
+            prepareThumbnails()
             if cardSize > 0 { await measureCard() } else { askCardSize() }
         } catch {
-            guard !Task.isCancelled else { return }
+            // A busy camera can be slow to answer: as long as a picture is coming in, it's there.
+            guard !Task.isCancelled, !transfers.isMoving else { return }
             link = .offline
             session = nil
             settings = nil
             restored = false
             filesWaiting = false
             stopLive()
+        }
+    }
+
+    /// Its list fails when a file is deleted while it's being made.
+    private func files(of camera: CameraClient) async throws -> [RemoteFile] {
+        do { return try await camera.files() } catch is CameraError { return try await camera.files() }
+    }
+
+    // MARK: Collecting
+
+    private var toCollect: [RemoteFile] { let removed = Settings.removedHere; return onCamera.filter { !removed.contains($0.name) } }
+
+    private static let interrupted = "Collecting was interrupted. It will try again by itself."
+    /// In front of a picture, which already says whether it's coming.
+    var problemInViewer: String? { problem == Self.interrupted ? nil : problem }
+
+    /// One after the other, until everything is here. What's new meanwhile joins the queue.
+    func collect() {
+        guard let camera else { return }
+        let collector = collector, folder = folder
+        hasMore = true
+        guard collecting == nil else {
+            let files = toCollect, deletes = Settings.deleteFromCamera
+            Task { await collector.offer(files, into: folder, deleteFromCamera: deletes) }
             return
         }
-        do {
-            collecting = !files.isEmpty
-            defer { collecting = false }
-            let result = try await collector.collect(files, from: camera, into: folder, deleteFromCamera: Settings.deleteFromCamera) { _ in
-                await self.collectedOne()
+        filesWaiting = false
+        collecting = Task {
+            do {
+                var waiting = 0
+                while hasMore {
+                    hasMore = false
+                    waiting = try await collector.collect(toCollect, from: camera, into: folder, deleteFromCamera: Settings.deleteFromCamera) {
+                        await self.arriving($0, from: camera)
+                    } onCollected: { await self.collected($0) } onDeleted: { await self.deletedOne($0) }.waiting
+                }
+                guard camera === self.camera else { return }
+                filesWaiting = waiting > 0
+                if !changingCapture { problem = nil }
+                wasInterrupted = false
+                if waiting == 0, !hasMore, !savingLater.isEmpty {  // everything has been tried
+                    problem = savingLater.count == 1 ? "The camera couldn't send 1 item, so it isn't in Photos." : "The camera couldn't send \(savingLater.count) items, so they aren't in Photos."
+                    savingLater = []
+                }
+                // The camera wasn't there, or didn't answer, when they were deleted.
+                if emptying == nil { let unwanted = Settings.unwantedThere; deleteFromCamera(onCamera.filter { unwanted.contains($0.name) }) }
+            } catch {
+                guard camera === self.camera else { return }
+                if !Task.isCancelled {
+                    filesWaiting = !(error is CollectError)
+                    wasInterrupted = filesWaiting
+                    problem = error is CollectError ? error.localizedDescription : Self.interrupted
+                    hasMore = false
+                }
             }
-            filesWaiting = result.waiting > 0
-            problem = nil
-            if Settings.deleteFromCamera, emptying == nil {
-                // Deleted here while they were still staying on the camera.
-                deleteFromCamera(onCamera.filter { removed.contains($0.name) })
-                if !files.isEmpty, let left = try? await camera.files(), !Task.isCancelled { onCamera = left }
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            filesWaiting = false
-            problem = error is CollectError ? error.localizedDescription : "Collecting was interrupted. It will try again by itself."
+            transfers.end()
+            collecting = nil
+            if hasMore { collect() }  // asked for while it was stopping
+            else if filesWaiting, !Task.isCancelled { checkNow(after: pause) }
         }
     }
 
-    private func collectedOne() {
+    /// Goes on later from where it was.
+    private func stopCollecting() {
+        hasMore = false
+        collecting?.cancel()
+        preparing?.cancel()
+        transfers.end()
+    }
+
+    private func arriving(_ progress: Collector.Progress, from camera: CameraClient) {
+        guard camera === self.camera, collecting?.isCancelled == false else { return }
+        transfers.update(progress)
+        if wasInterrupted { wasInterrupted = false; problem = nil }
+    }
+
+    private func collected(_ file: RemoteFile) {
+        // Deleted at the very moment it arrived.
+        if Settings.removedHere.contains(file.name) { try? FileManager.default.removeItem(at: folder.url.appending(path: file.name)); return }
         lastCollected = .now
+        transfers.finishedOne()
         reload()
+        if savingLater.remove(file.name) != nil, let date = PictureName.date(file.name) { addToPhotos([BirdPicture(url: folder.url.appending(path: file.name), date: date)]) }
     }
 
-    func openSelection() { preview = pictures.first { selection.contains($0.url) }?.url }
+    /// Someone opens it: it comes first, and can be watched meanwhile. Nil while the camera can't be reached.
+    func open(_ picture: BirdPicture) async -> Incoming? {
+        guard link == .online, !picture.isHere, let one = await collector.want(picture.remote, in: folder) else { return nil }
+        collect()
+        return one
+    }
 
-    func reload() {
-        let folder = folder
-        Task {
-            let days = await Task.detached { folder.days() }.value
-            self.days = days
-            hasLoaded = true
-            selection.formIntersection(pictures.map(\.url))
+    /// Before the others.
+    func download(_ urls: Set<URL>) {
+        let files = onlyOnCamera(urls).map(\.remote), collector = collector
+        guard !files.isEmpty else { return }
+        hasMore = true  // what's going on mustn't end before it has seen them
+        Task { await collector.prefer(files); collect() }
+    }
+
+    func onlyOnCamera(_ urls: Set<URL>) -> [BirdPicture] { pictures.filter { !$0.isHere && urls.contains($0.url) } }
+
+    /// The small pictures nobody has scrolled to yet, so that they're there when someone does.
+    private func prepareThumbnails() {
+        guard let camera, isVisible, preparing == nil else { return }
+        let wanted = Array(pictures.filter { !$0.isHere }.prefix(300))
+        guard !wanted.isEmpty else { return }
+        preparing = Task {
+            await Thumbnails.prepare(wanted, from: camera)
+            preparing = nil
         }
+    }
+
+    // MARK: The pictures
+
+    /// One reading at a time, and once more if something changed meanwhile: a slow one (on a NAS) can't bring back an old list.
+    @discardableResult func reload() -> Task<Void, Never> {
+        isStale = true
+        if let reading { return reading }
+        let task = Task {
+            while isStale {
+                isStale = false
+                let folder = folder, others = toCollect, sizes = sizes
+                let found = await Task.detached { folder.days(with: others, sizes: sizes) }.value
+                if found != days { days = found }
+                let urls = Set(pictures.map(\.url))
+                if !selection.isSubset(of: urls) { selection.formIntersection(urls) }
+            }
+            hasLoaded = true
+            reading = nil
+        }
+        reading = task
+        return task
     }
 
     func start(_ mode: CaptureMode) {
@@ -272,7 +410,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 
     /// On the camera, and either copied here or deleted here: nothing is lost by deleting them there.
     var safeToDeleteFromCamera: [RemoteFile] {
-        let here = Set(pictures.map(\.url.lastPathComponent)).union(Settings.removedHere)
+        let here = Set(pictures.filter(\.isHere).map(\.name)).union(Settings.removedHere)
         return onCamera.filter { here.contains($0.name) }
     }
 
@@ -333,8 +471,9 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
             }
             do {
                 let kept = try await Collector.delete(files, from: camera, copiesIn: folder, unwanted: unwanted) { await self.deletedOne($0) }
-                if let left = try? await camera.files(), camera === self.camera { onCamera = left }
+                if let left = try? await camera.files(), camera === self.camera, left != onCamera { onCamera = left; reload() }
                 if cardSize > 0 { await measureCard() }
+                Settings.unwantedThere.subtract(files.map(\.name))  // those it refused aren't tried for ever
                 if kept > 0 { problem = (kept == 1 ? "1 item" : "\(kept) items") + " stayed on the camera: the copy here is different, or the camera refused." }
             } catch { problem = "The camera stopped answering. Some items are still on it." }
         }
@@ -343,7 +482,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     private func deletedOne(_ file: RemoteFile) {
         emptying = emptying.map { max(0, $0 - 1) }
         onCamera.removeAll { $0 == file }
-        Settings.removedHere.remove(file.name)
+        deletedThere.insert(file.name)  // a list made before could still name it
+        reload()
     }
 
     // MARK: The camera's own settings
@@ -424,13 +564,20 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         liveImage = nil
     }
 
-    // MARK: Pictures on the Mac
+    // MARK: What to do with pictures
 
     /// Also true when nothing is chosen: either way there's nothing to save.
     func areSaved(_ urls: Set<URL>) -> Bool { urls.allSatisfy { savedToPhotos.contains($0.lastPathComponent) } }
 
     func saveToPhotos(_ urls: Set<URL>) {
-        let chosen = pictures.filter { urls.contains($0.url) && !savedToPhotos.contains($0.url.lastPathComponent) }
+        let chosen = pictures.filter { urls.contains($0.url) && !savedToPhotos.contains($0.name) }, later = chosen.filter { !$0.isHere }
+        addToPhotos(chosen.filter(\.isHere))
+        guard !later.isEmpty else { return }
+        savingLater.formUnion(later.map(\.name))
+        download(Set(later.map(\.url)))
+    }
+
+    private func addToPhotos(_ chosen: [BirdPicture]) {
         guard !chosen.isEmpty else { return }
         Task {
             do {
@@ -443,8 +590,19 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     }
 
     func trash(_ urls: Set<URL>) {
+        let urls = Set(pictures.filter { $0.isHere && urls.contains($0.url) }.map(\.url))
+        guard !urls.isEmpty else { return }
         // While pictures stay on the camera, remember these or they would come back at the next check.
-        func forget(_ gone: [URL]) { if !Settings.deleteFromCamera { Settings.removedHere.formUnion(gone.map(\.lastPathComponent)) } }
+        func forget(_ gone: [URL]) {
+            var names = Set(gone.map(\.lastPathComponent))
+            if Settings.deleteFromCamera, link == .online { names.formIntersection(onCamera.map(\.name)) }
+            Settings.removedHere.formUnion(names)
+            #if os(macOS)
+            // The iPhone asks where to delete from.
+            if Settings.deleteFromCamera { Settings.unwantedThere.formUnion(names) }
+            #endif
+            Thumbnails.forget(gone.map(\.lastPathComponent))
+        }
         #if os(macOS)
         NSWorkspace.shared.recycle(Array(urls)) { moved, error in
             Task { @MainActor in
@@ -463,19 +621,24 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         #endif
     }
 
-    #if os(iOS)
+    /// Asks first when some aren't here: there is no Trash on the camera.
+    func askToDelete(_ urls: Set<URL>) { if onlyOnCamera(urls).isEmpty { trash(urls) } else if link == .online { confirmsDeletion = urls } }
+
     func areOnCamera(_ urls: Set<URL>) -> Bool {
         let names = Set(urls.map(\.lastPathComponent))
         return link == .online && onCamera.contains { names.contains($0.name) }
     }
 
     func trashHereAndOnCamera(_ urls: Set<URL>) {
-        let names = Set(urls.map(\.lastPathComponent)), files = onCamera.filter { names.contains($0.name) }
+        let names = Set(urls.map(\.lastPathComponent)), files = onCamera.filter { names.contains($0.name) }, collector = collector
         trash(urls)
-        Settings.removedHere.formUnion(files.map(\.name))  // so that it doesn't come back if the camera doesn't answer
-        deleteFromCamera(files)
+        // So that they don't come back if the camera doesn't answer, and are deleted there when it does.
+        Settings.removedHere.formUnion(files.map(\.name))
+        Settings.unwantedThere.formUnion(files.map(\.name))
+        savingLater.subtract(names)
+        reload()
+        Task { await collector.forget(files); deleteFromCamera(files) }
     }
-    #endif
 }
 
 #if os(macOS)
@@ -485,6 +648,7 @@ extension AppModel {
         do {
             for (original, inTrash) in moved { try FileManager.default.moveItem(at: inTrash, to: original) }
             Settings.removedHere.subtract(moved.keys.map(\.lastPathComponent))
+            Settings.unwantedThere.subtract(moved.keys.map(\.lastPathComponent))
         } catch { problem = "Couldn't put back every picture. The others are still in the Trash." }
         reload()
     }
@@ -567,6 +731,11 @@ enum Settings {
     static var removedHere: Set<String> {
         get { Set(store.stringArray(forKey: "removedHere") ?? []) }
         set { store.set(Array(newValue), forKey: "removedHere") }
+    }
+    /// Those of them that were to go from the camera as well, and may still be there. The others are kept there on purpose.
+    static var unwantedThere: Set<String> {
+        get { Set(store.stringArray(forKey: "unwantedThere") ?? []) }
+        set { store.set(Array(newValue), forKey: "unwantedThere") }
     }
     static var mode: CaptureMode {
         get { CaptureMode(stored: store.string(forKey: "mode") ?? "") ?? .photo }
