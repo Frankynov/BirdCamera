@@ -39,6 +39,15 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     private(set) var onCamera: [RemoteFile] = []
     /// What they take up; nil until it has been measured.
     private(set) var cardBytes: Int64?
+    /// In GB, as printed on the card; 0 until someone says.
+    var cardSize = Settings.cardSize {
+        didSet {
+            Settings.cardSize = cardSize
+            if let card { CardNotice.update(card) }
+        }
+    }
+    /// At the first connection.
+    var asksCardSize = false
     /// How many are still to be deleted from the camera, while that's going on.
     private(set) var emptying: Int?
     var selection: Set<URL> = []
@@ -61,6 +70,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var sizes: [RemoteFile: Int64] = [:]
+    /// The files `cardBytes` was worked out for, once each size is known.
+    @ObservationIgnored private var measured: [RemoteFile]?
     @ObservationIgnored private var deleting: Task<Void, Never>?
     @ObservationIgnored private var deletions = 0
 
@@ -115,6 +126,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         onCamera = []
         cardBytes = nil
         sizes = [:]
+        measured = nil
         link = .connecting
         problem = camera == nil ? CameraError.badAddress.localizedDescription : nil
         checkNow()
@@ -178,6 +190,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
             if !now.hasJustBooted, changes == changesBefore { Settings.wanted = now.capture?.rawValue ?? "" }
             if changes == changesBefore { session = now }
             link = .online
+            if cardSize > 0 { await measureCard() } else { askCardSize() }
         } catch {
             guard !Task.isCancelled else { return }
             link = .offline
@@ -263,21 +276,49 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         return onCamera.filter { here.contains($0.name) }
     }
 
-    /// The copies here are as long as the originals, so only the others have to be asked about.
+    /// Nil until the card's size is known and what's on it has been measured.
+    var card: CardSpace? { cardBytes.flatMap { CardSpace(gigabytes: cardSize, used: $0 + Settings.extraBytes) } }
+
+    /// The copies here are as long as the originals, so only the others have to be asked about: eight at a time at most.
+    /// Until the next times, the rest count as the average.
     func measureCard() async {
-        guard let camera else { return }
+        guard let camera, measured != onCamera else { return }
         let files = onCamera, folder = folder
         let here = await Task.detached { folder.sizes() }.value
-        var total: Int64 = 0
-        for file in files {
-            if let size = here[file.name] ?? sizes[file] { total += size; continue }
+        for file in files { if let size = here[file.name] { sizes[file] = size } }
+        // The newest one may still be growing.
+        let unknown = files.filter { sizes[$0] == nil }, settled = unknown.filter { PictureName.date($0.name).map { $0.timeIntervalSinceNow < -60 } ?? true }
+        for file in settled.suffix(8) {
             guard let size = try? await camera.size(of: file), !Task.isCancelled else { return }
-            // The newest one may still be growing.
-            if let date = PictureName.date(file.name), date.timeIntervalSinceNow < -60 { sizes[file] = size }
-            total += size
+            sizes[file] = size
         }
-        if !Task.isCancelled { cardBytes = total }
+        guard !Task.isCancelled, camera === self.camera else { return }
+        cardBytes = CardSpace.used(by: files, sizes: sizes)
+        measured = unknown.count <= min(8, settled.count) ? files : nil
+        if let card { CardNotice.update(card) }
     }
+
+    /// Once, and never over something else.
+    private func askCardSize() {
+        guard !Settings.askedCardSize else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Settings.askedCardSize, cardSize == 0, link == .online, !findsCamera, !showsSettings, preview == nil else { return }
+            Settings.askedCardSize = true
+            asksCardSize = true
+        }
+    }
+
+    #if os(iOS)
+    /// For the notification: the list of what's on the card, and at most a few sizes.
+    func checkCardInBackground() async {
+        guard Settings.notifiesCard, cardSize > 0 else { return }
+        if camera == nil { camera = try? CameraClient(address: Settings.address) }
+        guard let camera, let listed = try? await camera.files() else { return }
+        onCamera = listed
+        await measureCard()
+    }
+    #endif
 
     func deleteFromCamera(_ files: [RemoteFile]) {
         guard let camera, !files.isEmpty else { return }
@@ -293,6 +334,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
             do {
                 let kept = try await Collector.delete(files, from: camera, copiesIn: folder, unwanted: unwanted) { await self.deletedOne($0) }
                 if let left = try? await camera.files(), camera === self.camera { onCamera = left }
+                if cardSize > 0 { await measureCard() }
                 if kept > 0 { problem = (kept == 1 ? "1 item" : "\(kept) items") + " stayed on the camera: the copy here is different, or the camera refused." }
             } catch { problem = "The camera stopped answering. Some items are still on it." }
         }
@@ -495,6 +537,28 @@ enum Settings {
     }
     static var deleteFromCamera: Bool { store.bool(forKey: "deleteFromCamera") }
     static var resume: Bool { store.bool(forKey: "resume") }
+    static var cardSize: Int {
+        get { store.integer(forKey: "cardSize") }
+        set { store.set(newValue, forKey: "cardSize") }
+    }
+    static var askedCardSize: Bool {
+        get { store.bool(forKey: "askedCardSize") }
+        set { store.set(newValue, forKey: "askedCardSize") }
+    }
+    static var notifiesCard: Bool { store.bool(forKey: "notifiesCard") }
+    /// The `CardSpace.Level` already warned about.
+    static var cardLevelNotified: Int {
+        get { store.integer(forKey: "cardLevelNotified") }
+        set { store.set(newValue, forKey: "cardLevelNotified") }
+    }
+    /// Pretends that the card holds more than it does.
+    static var extraBytes: Int64 {
+        #if DEBUG
+        Int64(store.double(forKey: "extraBytes"))  // as an integer, a launch argument stops at 2 GB
+        #else
+        0
+        #endif
+    }
     static var savedToPhotos: [String] {
         get { store.stringArray(forKey: "savedToPhotos") ?? [] }
         set { store.set(newValue, forKey: "savedToPhotos") }

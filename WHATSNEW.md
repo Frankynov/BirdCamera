@@ -1,7 +1,9 @@
 # What's new
 
-## 2027-01-01 10:20 · 0.7.0
+## 2027-01-01 11:11 · 0.8.0
 - The settings show how many photos and videos are on the camera's SD card, and how much room they take.
+- Say how big the camera's SD card is, and a bar shows about how much room is left.
+- A warning when the card is almost full, and a notification if you want one.
 - Delete everything you've already collected from the camera's SD card, all at once.
 
 ### iPhone

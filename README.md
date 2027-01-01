@@ -24,9 +24,10 @@ The iPhone and iPad app needs iOS 26 or later, and has to be [built from source]
 - **Capture:** photos or videos when something moves, or a timelapse.
 - **Settings:** sensitivity, exposure, shutter speed, ISO and orientation, with a live view to judge the result.
 - **After a battery change:** the camera forgets most of its settings. The app gives them back and starts the capture again, as long as it is open.
+- **Room on the SD card:** tell the app how big the card is, and it shows about how much room is left. It warns you before the card is full, with a notification if you like, and can delete what it has already collected.
 - **Save to Photos** with one click.
 - **Find Camera:** searches your home network and lists the cameras it finds.
-- **Easy on the battery:** the app asks the camera very little, and less still when its window is hidden. On the iPhone it asks nothing in the background.
+- **Easy on the battery:** the app asks the camera very little, and less still when its window is hidden. On the iPhone it asks nothing in the background, except a few times a day if you turn on the notification for a full card.
 
 ![Settings next to the live view](docs/adjust.jpg)
 

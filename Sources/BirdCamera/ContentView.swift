@@ -14,6 +14,7 @@ struct ContentView: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             if let problem = model.problem { ProblemBanner(problem: problem); Divider() }
+            else if let warning = model.card?.warning { ProblemBanner(problem: warning, action: "Make Room…") { model.showsSettings = true }; Divider() }
             if model.isLive { LivePanel(); Divider() }
             if model.days.isEmpty { EmptyPictures() } else { grid }
             Divider()
@@ -24,6 +25,7 @@ struct ContentView: View {
         .toolbar { toolbar }
         .onChange(of: undoManager, initial: true) { model.undoManager = undoManager }
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
+        .sheet(isPresented: $model.asksCardSize) { CardSizeQuestion().environment(model) }
         .quickLookPreview($model.preview, in: model.pictures.map(\.url))
     }
 
@@ -144,12 +146,15 @@ private extension View {
 /// At the top: people often push the bottom of a window off the screen.
 struct ProblemBanner: View {
     let problem: String
+    var action: LocalizedStringKey?
+    var perform: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange).accessibilityHidden(true)
             Text(problem).textSelection(.enabled)
             Spacer()
+            if let action { Button(action, action: perform) }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
         .background(.orange.opacity(0.12))

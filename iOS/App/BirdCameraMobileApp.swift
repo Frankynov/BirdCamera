@@ -14,10 +14,14 @@ import SwiftUI
                     switch phase {
                     case .active:
                         if hasBegun { model.setVisible(true) } else { hasBegun = true; model.begin() }
-                    case .background: model.suspend()
+                    case .background: model.suspend(); CardNotice.scheduleCheck()
                     default: break
                     }
                 }
+        }
+        .backgroundTask(.appRefresh(CardNotice.task)) {
+            await CardNotice.scheduleCheck()
+            await model.checkCardInBackground()
         }
     }
 }

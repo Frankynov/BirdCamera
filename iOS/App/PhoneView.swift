@@ -34,6 +34,7 @@ struct PhoneView: View {
             }
         }
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
+        .sheet(isPresented: $model.asksCardSize) { CardSizeQuestion().environment(model) }
     }
 
     private func showsSettings(wide: Bool) -> Binding<Bool> {
@@ -123,6 +124,8 @@ struct PhoneView: View {
         VStack(spacing: 8) {
             if let problem = model.problem {
                 ProblemBanner(text: problem)
+            } else if let warning = model.card?.warning {
+                Button { model.showsSettings = true } label: { ProblemBanner(text: warning) }.buttonStyle(.plain).accessibilityHint("Opens the settings")
             }
             Button { model.isCapturing ? model.stop() : model.start(model.mode) } label: {
                 Label(model.isCapturing ? "Stop" : model.mode.startTitle, systemImage: model.isCapturing ? "stop.fill" : "record.circle")

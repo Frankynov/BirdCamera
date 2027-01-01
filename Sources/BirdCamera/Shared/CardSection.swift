@@ -1,8 +1,7 @@
 import BirdCameraCore
 import SwiftUI
 
-/// What the camera's SD card holds, and ways to make room on it.
-/// The camera never says how much room is left: only what its photos and videos take up can be known.
+/// What the camera's SD card holds, how much room is left, and ways to make some.
 struct CardSection: View {
     @Environment(AppModel.self) private var model
     @AppStorage("deleteFromCamera") private var deleteFromCamera = false
@@ -14,7 +13,15 @@ struct CardSection: View {
             if model.link == .online {
                 LabeledContent("Photos and videos") { Text(summary).monospacedDigit().contentTransition(.numericText()) }
                     .task(id: model.onCamera) { await model.measureCard() }
+                if let card = model.card { CardBar(card: card) }
             }
+            CardSizePicker()
+            if model.cardSize > 0 { CardNoticeToggle() }
+        } header: { Text("Camera's SD Card") } footer: {
+            Text(model.cardSize == 0 ? "Choose the size printed on the card to see how much room is left." : Self.noticeHelp)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        Section {
             #if os(iOS)
             Toggle("Delete once collected", isOn: $deleteFromCamera)
             #endif
@@ -31,11 +38,9 @@ struct CardSection: View {
                              + (others > 0 ? " \(others) not collected yet will stay on the camera." : ""))
                     }
             }
-        } header: { Text("Camera's SD Card") } footer: {
+        } footer: {
             #if os(iOS)
-            Text("Each one is deleted only after its copy here has been checked. Leave “Delete once collected” off if another device also collects them. The camera doesn't tell how much room is left.")
-            #else
-            Text("The camera doesn't tell how much room is left.").frame(maxWidth: .infinity, alignment: .leading)
+            Text("Each one is deleted only after its copy here has been checked. Leave “Delete once collected” off if another device also collects them.")
             #endif
         }
     }
@@ -44,6 +49,99 @@ struct CardSection: View {
         guard !model.onCamera.isEmpty else { return "None" }
         return "\(model.onCamera.count)" + (model.cardBytes.map { " · " + $0.formatted(.byteCount(style: .file)) } ?? "")
     }
+
+    #if os(iOS)
+    private static let noticeHelp = "The room left is an estimate, as the camera doesn't tell. For the notification, the app looks at the camera a few times a day, when you're at home and iOS lets it."
+    #else
+    private static let noticeHelp = "The room left is an estimate, as the camera doesn't tell. The notification needs Bird Camera to be open."
+    #endif
+}
+
+private struct CardBar: View {
+    let card: CardSpace
+
+    var body: some View {
+        let color: Color = switch card.level { case .fine: .accentColor; case .low: .orange; case .full: .red }
+        VStack(alignment: .leading, spacing: 6) {
+            ProgressView(value: card.fraction).tint(color)
+            HStack(spacing: 5) {
+                if card.level > .fine { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(color) }
+                Text(card.level == .full ? "Probably full" : card.leftText).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Room on the card").accessibilityValue(card.level == .full ? "Probably full" : card.leftText)
+    }
+}
+
+private struct CardSizePicker: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        Picker("Card size", selection: $model.cardSize) {
+            if model.cardSize == 0 { Text("Not set").tag(0) }
+            ForEach(CardSpace.sizes, id: \.self) { Text(verbatim: "\($0) GB").tag($0) }
+        }
+    }
+}
+
+/// At the first connection to a camera.
+struct CardSizeQuestion: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        #if os(macOS)
+        VStack(spacing: 0) {
+            form
+            HStack {
+                Button("Not Now", role: .cancel) { skip() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).disabled(model.cardSize == 0)
+            }
+            .padding([.horizontal, .bottom], 20)
+        }
+        .frame(width: 420).fixedSize(horizontal: false, vertical: true)
+        #else
+        NavigationStack {
+            form.toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Not Now", role: .cancel) { skip() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done", role: .confirm) { dismiss() }.disabled(model.cardSize == 0) }
+            }
+        }
+        #endif
+    }
+
+    private var form: some View {
+        Form {
+            Section {
+                VStack(spacing: 10) {
+                    Image(systemName: "sdcard").font(.system(size: 40)).foregroundStyle(.tint).accessibilityHidden(true)
+                    Text("How big is your camera's SD card?").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                    Text("The size is printed on the card. Bird Camera can then show how much room is left, and warn you before the camera has to stop.")
+                        .foregroundStyle(.secondary)
+                }
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            }
+            .listRowBackground(Color.clear)
+            Section {
+                CardSizePicker()
+                if model.cardSize > 0 { CardNoticeToggle() }
+            } footer: { Text("You can change this later \(Self.place).").frame(maxWidth: .infinity, alignment: .leading) }
+        }
+        .formStyle(.grouped)
+    }
+
+    #if os(macOS)
+    private static let place = "with the Adjust button"
+    #else
+    private static let place = "in the settings"
+    #endif
+
+    private func skip() { model.cardSize = 0; dismiss() }
 }
 
 @MainActor var deviceName: String {

@@ -11,7 +11,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: ADA74ZS6AG
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.7.0"
+    MARKETING_VERSION: "0.8.0"
     CURRENT_PROJECT_VERSION: "1"
     CODE_SIGN_STYLE: Automatic
     ENABLE_PREVIEWS: NO
@@ -52,6 +52,9 @@ targets:
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         NSLocalNetworkUsageDescription: Bird Camera talks to your camera over your home network.
         NSPhotoLibraryAddUsageDescription: Bird Camera adds the pictures you choose to your Photos library.
+        # The card's notification: a look at the camera every few hours, only if it's turned on.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [be.fgilbert.birdcamera.card]
         # The camera only speaks plain HTTP, on the home network.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
     dependencies:
