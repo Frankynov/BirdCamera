@@ -1,5 +1,10 @@
 # What's new
 
+## 2027-01-02 14:24 · 0.11.2
+
+### iPhone
+- Recordings you deleted only from your iPhone or iPad show again if they're still on the camera. Before, they were hidden for good.
+
 ## 2027-01-02 10:01 · 0.11.1
 - "Camera not found" only appears when the camera really doesn't answer, and no longer after a single slow reply.
 - When you come back to the app, it says it's connecting until the camera has answered, rather than showing how things were before.

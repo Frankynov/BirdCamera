@@ -247,6 +247,8 @@ struct DeleteDialog: ViewModifier {
                 Text("\(remote) of them \(remote == 1 ? "isn't" : "aren't") kept on this \(deviceName): deleting from the camera can't be undone.")
             } else if remote > 0 {
                 Text("The camera can't be reached right now, so the \(remote) \(remote == 1 ? "item that is" : "items that are") only there will stay.")
+            } else if choice {
+                Text("With “\(deviceName) Only”, what's still on the camera stays in the list, and you can open it from there.")
             } else { Text("Copies saved to Photos or on other devices stay there.") }
         }
     }

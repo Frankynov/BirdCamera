@@ -181,6 +181,9 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         Task.detached { folder.cleanUp() }  // a network drive can take its time
         #else
         folder.cleanUp()  // takes everything, so before any download
+        // Up to 0.11.1, what was deleted only here was hidden, even while the camera still had it.
+        let hidden = Settings.removedHere.subtracting(Settings.unwantedThere)
+        if !hidden.isEmpty { Settings.freed.formUnion(hidden); Settings.removedHere.subtract(hidden) }
         #endif
         tidyOpened()
         reload()
@@ -932,8 +935,12 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         func forget(_ gone: [URL]) {
             var names = Set(gone.map(\.lastPathComponent))
             if Settings.deleteFromCamera, link == .online { names.formIntersection(onCamera.map(\.name)) }
+            #if os(iOS)
+            // Not hidden: if the camera still has it, it's shown as being there, and isn't fetched again by itself.
+            Settings.freed.formUnion(names)
+            Settings.asked.subtract(names)
+            #else
             Settings.removedHere.formUnion(names)
-            #if os(macOS)
             // The iPhone asks where to delete from.
             if Settings.deleteFromCamera { Settings.unwantedThere.formUnion(names) }
             #endif
