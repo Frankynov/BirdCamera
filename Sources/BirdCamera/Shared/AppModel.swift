@@ -17,7 +17,13 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 @MainActor @Observable final class AppModel {
     enum Link { case connecting, online, offline }
 
+    /// Why the camera can't be found, as far as this device can tell.
+    enum Absence { case silent, notAllowed, noNetwork }
+
     private(set) var link = Link.connecting
+    private(set) var absence = Absence.silent
+    /// What's on the camera is known. Until then, an empty list says nothing about it.
+    private(set) var hasListed = false
     private(set) var session: CaptureSession?
     /// Everything here, and everything that's still only on the camera.
     private(set) var days: [PictureDay] = []
@@ -92,6 +98,17 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     @ObservationIgnored private var filesWaiting = false
     /// Counts the button presses, so that a check begun before one can't bring back the old state.
     @ObservationIgnored private var changes = 0
+    /// Checks in a row without an answer. One alone can be a busy camera, or the Wi-Fi waking up.
+    @ObservationIgnored private var misses = 0
+    /// No answer while a picture was coming in: asked again soon.
+    @ObservationIgnored private var isUnsure = false
+    /// It answers, but its list of pictures doesn't come.
+    @ObservationIgnored private var failedLists = 0
+    @ObservationIgnored private var lastAnswer = Date.distantPast
+    @ObservationIgnored private var checksDone = 0
+    @ObservationIgnored private var settingsLoaded = Date.distantPast
+    /// It didn't give their size: they count as the average.
+    @ObservationIgnored private var unmeasurable: Set<RemoteFile> = []
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var sizes: [RemoteFile: Int64] = [:]
@@ -123,13 +140,18 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     var status: String {
         switch link {
         case .connecting: return "Looking for the camera…"
-        case .offline: return "Camera not found"
+        case .offline:
+            switch absence {
+            case .silent: return "Camera not found"
+            case .notAllowed: return "No access to your network"
+            case .noNetwork: return "Not connected to Wi-Fi"
+            }
         case .online:
             switch session?.capture {
             case .photo: return "Taking photos when something moves"
             case .video: return "Recording videos when something moves"
             case .timelapse: return "Taking photos at regular intervals"
-            case nil: return "Capture is stopped"
+            case nil: return isCapturing ? "Capturing" : "Capture is stopped"
             }
         }
     }
@@ -137,11 +159,12 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     /// Fits under the iPhone's title.
     var shortStatus: String {
         switch session?.capture {
+        case _ where link == .connecting: "Connecting…"
         case _ where link != .online: status
         case .photo: "Taking photos"
         case .video: "Recording videos"
         case .timelapse: "Timelapse running"
-        case nil: "Stopped"
+        case nil: isCapturing ? "Capturing" : "Stopped"
         }
     }
 
@@ -165,7 +188,10 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     }
 
     /// At launch.
-    func launch() { if Settings.isNew { isWelcoming = true } else { start() } }
+    func launch() {
+        isVisible = true  // iOS can start the app in the background first
+        if Settings.isNew  { isWelcoming = true } else { start() }
+    }
 
     func endWelcome() {
         Settings.welcomed = true
@@ -191,6 +217,10 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         settings = nil
         restored = false
         onCamera = []
+        hasListed = false
+        misses = 0
+        failedLists = 0
+        unmeasurable = []
         cardBytes = nil
         sizes = [:]
         measured = nil
@@ -218,6 +248,18 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         }
     }
 
+    /// Someone pulled the list down: until the camera has answered, or not.
+    func refresh() async {
+        let before = checksDone
+        checkNow()
+        for _ in 0..<50 where checksDone == before { do { try await Task.sleep(for: .milliseconds(200)) } catch { return } }
+    }
+
+    /// In front again. The reason it wasn't found may just have gone: a permission given, or the Wi-Fi turned on.
+    func becameActive() {
+        if isVisible { if hasBegun, link != .online { checkNow() } } else { setVisible(true) }
+    }
+
     /// The iPhone app stops all contact in the background.
     func suspend() {
         stopLive()
@@ -227,7 +269,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     }
 
     private var pause: Double {
-        if filesWaiting { return 6 }
+        if misses == 1 { return 2 }
+        if filesWaiting || failedLists > 0 || isUnsure { return 6 }
         if !isVisible { return 120 }
         if link == .offline { return 8 }  // someone is waiting for it
         return isCapturing ? 15 : 30
@@ -236,49 +279,102 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     func setVisible(_ visible: Bool) {
         guard visible != isVisible else { return }
         isVisible = visible
-        if visible { reload(); checkNow() } else { stopLive() }
+        guard visible else { return stopLive() }
+        // What it said a while ago may no longer be true: say so until it answers.
+        if link == .online, lastAnswer.timeIntervalSinceNow < -45 { link = .connecting }
+        reload()
+        checkNow()
     }
 
     private func check() async {
         guard let camera else { return }
+        defer { if !Task.isCancelled { checksDone += 1 } }
         let changesBefore = changes
-        do {
-            var now = try await camera.captureSession()
-            // The camera forgets its settings, and that it was capturing, when its battery is changed.
-            if now.hasJustBooted, changes == changesBefore {
-                if !restored, let wanted = Settings.camera {
-                    let current = try await camera.settings()
-                    settings = current == wanted ? current : try await camera.apply(wanted)
+        var now: CaptureSession
+        do { now = try await camera.captureSession() } catch {
+            // A busy camera can be slow to answer: as long as a picture is coming in, it's there.
+            guard !Task.isCancelled else { return }
+            if transfers.isMoving { isUnsure = true } else { await missed(camera) }
+            return
+        }
+        guard !Task.isCancelled, camera === self.camera else { return }
+        // It answers, so it's there, whatever becomes of the rest.
+        misses = 0
+        isUnsure = false
+        lastAnswer = .now
+        if now.hasJustBooted, session?.hasJustBooted == false { restored = false }
+        if changes == changesBefore { session = now }
+        link = .online
+        // The camera forgets its settings, and that it was capturing, when its battery is changed.
+        if now.hasJustBooted, changes == changesBefore {
+            do {
+                if !restored {
+                    if let wanted = Settings.camera {
+                        let current = try await camera.settings()
+                        settings = current == wanted ? current : try await camera.apply(wanted)
+                    } else { settings = nil }  // asked again when they're looked at
                     restored = true
                 }
-                if Settings.resume, changes == changesBefore, let mode = CaptureMode(stored: Settings.wanted) { now = try await camera.start(mode) }
-            }
-            let listed = try await files(of: camera)
-            guard !Task.isCancelled else { return }
-            let names = Set(listed.map(\.name)), gone = deletedThere.subtracting(names)
-            if !Settings.unwantedThere.isSubset(of: names) { Settings.unwantedThere.formIntersection(names) }
-            if !Settings.asked.isSubset(of: names) { Settings.asked.formIntersection(names) }
-            if !Settings.freed.isSubset(of: names) { Settings.freed.formIntersection(names) }
-            if !gone.isEmpty { Settings.removedHere.subtract(gone); deletedThere.subtract(gone) }
-            if onCamera != listed { onCamera = listed; await reload().value }
-            guard !Task.isCancelled else { return }
-            // Capture may have been started or stopped from another device: that's what to go back to after a battery change.
-            if !now.hasJustBooted, changes == changesBefore { Settings.wanted = now.capture?.rawValue ?? "" }
-            if changes == changesBefore { session = now }
-            link = .online
-            collect()
-            prepareThumbnails()
-            if cardSize > 0 { await measureCard() } else { askCardSize() }
-        } catch {
-            // A busy camera can be slow to answer: as long as a picture is coming in, it's there.
-            guard !Task.isCancelled, !transfers.isMoving else { return }
-            link = .offline
-            session = nil
-            settings = nil
-            restored = false
-            filesWaiting = false
-            stopLive()
+                if Settings.resume, changes == changesBefore, let mode = CaptureMode(stored: Settings.wanted) {
+                    now = try await camera.start(mode)
+                    if changes == changesBefore { session = now }
+                }
+            } catch {}  // the next check tries again
         }
+        // Started from another device: the Start button and the settings show that kind too.
+        if changes == changesBefore, let running = now.capture, running != mode { mode = running; Settings.mode = running }
+        let listed: [RemoteFile]
+        do { listed = try await files(of: camera) } catch {
+            guard !Task.isCancelled, camera === self.camera else { return }
+            failedLists += 1
+            if failedLists > 1, !transfers.isMoving { problem = Self.noList }
+            return
+        }
+        guard !Task.isCancelled, camera === self.camera else { return }
+        failedLists = 0
+        if problem == Self.noList { problem = nil }
+        let names = Set(listed.map(\.name)), gone = deletedThere.subtracting(names)
+        if !Settings.unwantedThere.isSubset(of: names) { Settings.unwantedThere.formIntersection(names) }
+        if !Settings.asked.isSubset(of: names) { Settings.asked.formIntersection(names) }
+        if !Settings.freed.isSubset(of: names) { Settings.freed.formIntersection(names) }
+        if !gone.isEmpty { Settings.removedHere.subtract(gone); deletedThere.subtract(gone) }
+        if onCamera != listed { onCamera = listed; await reload().value }
+        guard !Task.isCancelled else { return }
+        hasListed = true
+        // Capture may have been started or stopped from another device: that's what to go back to after a battery change.
+        if !now.hasJustBooted, changes == changesBefore { Settings.wanted = now.capture?.rawValue ?? "" }
+        collect()
+        prepareThumbnails()
+        if cardSize > 0 { await measureCard() } else { askCardSize() }
+    }
+
+    private static let noList = "The camera answers, but its list of pictures doesn't come. Trying again."
+
+    /// No answer. Only the second time in a row means that the camera isn't there.
+    private func missed(_ camera: CameraClient) async {
+        misses += 1
+        isUnsure = false
+        restored = false
+        if misses == 1, link != .offline { link = .connecting; return }
+        let reason = await Self.reason(for: camera)
+        guard !Task.isCancelled, camera === self.camera else { return }
+        absence = reason
+        link = .offline
+        session = nil
+        settings = nil
+        filesWaiting = false
+        failedLists = 0
+        if problem == Self.noList { problem = nil }
+        stopLive()
+    }
+
+    private static func reason(for camera: CameraClient) async -> Absence {
+        await Task.detached {
+            let hosts = NetworkScan.localHosts()
+            if hosts.isEmpty { return .noNetwork }
+            guard let host = camera.base.host() else { return .silent }
+            return await NetworkScan(hosts: [], port: UInt16(clamping: camera.base.port ?? 80)).isRefused(host) ? .notAllowed : .silent
+        }.value
     }
 
     /// Its list fails when a file is deleted while it's being made.
@@ -586,7 +682,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         choose(mode, restarting: false)
         Settings.wanted = mode.rawValue
         let running = isCapturing
-        change {
+        change(to: mode) {
             // Going from one mode to another without stopping would leave a video recording running on the camera.
             if running { _ = try await $0.stop() }
             return try await $0.start(mode)
@@ -599,16 +695,33 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         Settings.mode = mode
         if restarting, isCapturing, session?.capture != mode { start(mode) }
     }
-    func stop() { Settings.wanted = ""; change { try await $0.stop() } }
+    func stop() { Settings.wanted = ""; change(to: nil) { try await $0.stop() } }
 
-    private func change(_ action: @escaping (CameraClient) async throws -> CaptureSession) {
+    private func change(to wanted: CaptureMode?, _ action: @escaping (CameraClient) async throws -> CaptureSession) {
         guard let camera, !changingCapture else { return }
         changingCapture = true
         changes += 1
         Task {
             defer { changingCapture = false }
-            do { session = try await action(camera); link = .online; problem = nil }
-            catch { problem = "The camera didn't answer, so nothing changed." }
+            var answer = try? await action(camera)
+            // It may have done it all the same, and only answered too late.
+            if answer == nil { answer = try? await camera.captureSession() }
+            guard camera === self.camera else { return }
+            changes += 1  // a check begun meanwhile may have seen the state before
+            if let answer {
+                session = answer
+                misses = 0
+                lastAnswer = .now
+                link = .online
+                problem = nil
+                if answer.capture != wanted {
+                    problem = "The camera hasn't changed yet. If it doesn't, try again."
+                    checkNow(after: 5)
+                }
+            } else {
+                problem = "The camera didn't answer, so it may not have changed."
+                checkNow()
+            }
         }
     }
 
@@ -626,15 +739,19 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     /// The copies here are as long as the originals, so only the others have to be asked about: eight at a time at most.
     /// Until the next times, the rest count as the average.
     func measureCard() async {
-        guard let camera, measured != onCamera else { return }
+        guard let camera, hasListed, measured != onCamera else { return }
         let files = onCamera, folder = folder
         let here = await Task.detached { folder.sizes() }.value
         for file in files { if let size = here[file.name] { sizes[file] = size } }
         // The newest one may still be growing.
-        let unknown = files.filter { sizes[$0] == nil }, settled = unknown.filter { PictureName.date($0.name).map { $0.timeIntervalSinceNow < -60 } ?? true }
-        for file in settled.suffix(8) {
-            guard let size = try? await camera.size(of: file), !Task.isCancelled else { return }
-            sizes[file] = size
+        let unknown = files.filter { sizes[$0] == nil && !unmeasurable.contains($0) }, settled = unknown.filter { PictureName.date($0.name).map { $0.timeIntervalSinceNow < -60 } ?? true }
+        // Some of each kind, or twenty photos could hide a card full of videos.
+        let some = MediaKind.allCases.flatMap { kind in settled.filter { $0.kind == kind }.suffix(4) }
+        for file in some + settled.filter({ !some.contains($0) }).suffix(8 - some.count) {
+            do { sizes[file] = try await camera.size(of: file) }
+            catch is CameraError { unmeasurable.insert(file) }  // gone, or damaged: the others still count
+            catch { return }
+            guard !Task.isCancelled, camera === self.camera else { return }
         }
         guard !Task.isCancelled, camera === self.camera else { return }
         cardBytes = CardSpace.used(by: files, sizes: sizes)
@@ -647,7 +764,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         guard !Settings.askedCardSize else { return }
         Task {
             try? await Task.sleep(for: .seconds(1))
-            guard !Settings.askedCardSize, cardSize == 0, link == .online, !isWelcoming, !findsCamera, !showsSettings, preview == nil else { return }
+            guard !Settings.askedCardSize, cardSize == 0, link == .online, hasListed, !isWelcoming, !findsCamera, !showsSettings, preview == nil else { return }
             Settings.askedCardSize = true
             asksCardSize = true
         }
@@ -694,13 +811,18 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
 
     // MARK: The camera's own settings
 
-    func loadSettings() {
-        guard let camera, link == .online, sending == nil else { return }
-        Task {
-            guard let loaded = try? await camera.settings(), sending == nil else { return }
-            settings = loaded
-            // Changed from another device: remember that version, unless the camera has just forgotten everything.
-            if Settings.camera != nil, session?.hasJustBooted == false { Settings.camera = loaded }
+    /// Until they've come, for as long as someone looks at them.
+    func loadSettings() async {
+        if settings != nil, settingsLoaded.timeIntervalSinceNow > -5 { return }
+        while !Task.isCancelled, link == .online, let camera {
+            if sending == nil, let loaded = try? await camera.settings(), sending == nil, !Task.isCancelled, camera === self.camera {
+                settings = loaded
+                settingsLoaded = .now
+                // Changed from another device: remember that version, unless the camera has just forgotten everything.
+                if Settings.camera != nil, session?.hasJustBooted == false { Settings.camera = loaded }
+                return
+            }
+            try? await Task.sleep(for: .seconds(3))
         }
     }
 
@@ -720,7 +842,8 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
                 problem = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                problem = "The camera didn't answer. The setting will be sent again when it restarts."
+                settings = nil  // what it's really set to is asked again
+                problem = "The camera didn't answer, so the setting may not have changed."
             }
             sending = nil
         }
@@ -754,7 +877,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
                     guard !Task.isCancelled else { return }
                     liveImage = PlatformImage(data: data)
                     failures = 0
-                } catch { failures += 1 }
+                } catch { failures += 1; if !Task.isCancelled { liveImage = nil } }  // an old picture isn't live
                 try? await Task.sleep(for: .seconds(1))
             }
             guard !Task.isCancelled else { return }

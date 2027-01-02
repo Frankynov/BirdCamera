@@ -68,7 +68,7 @@ struct StorageSections: View {
                         if knows, there > 0 { Button(lost == 0 ? "Delete \(Self.items(there))" : "Delete \(Self.items(there)) Still on the Camera", role: .destructive) { model.freeStorage(all: false) } }
                         if lost > 0 || !knows { Button(here.count == 1 ? "Delete 1 Item" : "Delete All \(here.count) Items", role: .destructive) { model.freeStorage(all: true) } }
                     } message: {
-                        if !knows { Text("The camera can't be reached, so the app can't tell which ones it still has. Any it no longer has would be lost for good.") }
+                        if !knows { Text("The camera isn't connected right now, so the app can't tell which ones it still has. Any it no longer has would be lost for good.") }
                         else if lost == 0 { Text("They stay on the camera, and you can open them from there.") }
                         else { Text("\(lost) \(lost == 1 ? "is" : "are") no longer on the camera: deleting \(lost == 1 ? "it" : "them") here can't be undone.") }
                     }

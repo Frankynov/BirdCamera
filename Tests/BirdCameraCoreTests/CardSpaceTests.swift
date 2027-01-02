@@ -24,6 +24,8 @@ struct CardSpaceTests {
     @Test func unknownSizesCountAsTheAverageOfTheirKind() {
         let photos = (1...4).map { RemoteFile(kind: .photos, name: "p\($0)") }, videos = (1...3).map { RemoteFile(kind: .videos, name: "v\($0)") }
         #expect(CardSpace.used(by: photos + videos, sizes: [photos[0]: 2, photos[1]: 4, videos[0]: 100]) == 312)
-        #expect(CardSpace.used(by: photos, sizes: [:]) == 0)
+        #expect(CardSpace.used(by: [], sizes: [:]) == 0)
+        // Never nothing, or a card full of videos would look empty.
+        #expect(CardSpace.used(by: photos + videos, sizes: [photos[0]: 2]) == 8 + 3 * CardSpace.usual(.videos))
     }
 }

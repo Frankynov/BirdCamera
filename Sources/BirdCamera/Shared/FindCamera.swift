@@ -11,7 +11,10 @@ struct FindCamera: View {
     @State private var progress = 0.0
     @State private var scanning = true
     @State private var notAllowed = false
+    @State private var noNetwork = false
     @State private var round = 0
+    /// A busy camera can miss the search although it's the one in use.
+    private var isConnected: Bool { model.link == .online }
 
     var body: some View {
         #if os(macOS)
@@ -49,8 +52,12 @@ struct FindCamera: View {
     @ViewBuilder private var content: some View {
         if cameras.isEmpty, !scanning {
             ContentUnavailableView {
-                Label(notAllowed ? "Network Access Is Off" : "No Camera Found", systemImage: notAllowed ? "lock" : "wifi.slash")
-            } description: { Text(notAllowed ? Self.accessHelp : Self.notFoundHelp) }
+                Label(notAllowed ? "Network Access Is Off" : isConnected ? "No Other Camera Found" : noNetwork ? "Not Connected to Wi-Fi" : "No Camera Found",
+                      systemImage: notAllowed ? "lock" : isConnected ? "camera" : "wifi.slash")
+            } description: {
+                Text(notAllowed ? Self.accessHelp : isConnected ? "Bird Camera is connected to \(Settings.address)."
+                     : noNetwork ? "Connect this device to the same Wi-Fi as the camera, then search again." : Self.notFoundHelp)
+            }
         } else {
             Form {
                 Section {
@@ -96,7 +103,9 @@ struct FindCamera: View {
 
     private func scan() async {
         cameras = []; progress = 0; notAllowed = false; scanning = true
-        for await event in NetworkScan(port: Settings.scanPort).events() {
+        let search = NetworkScan(port: Settings.scanPort)
+        noNetwork = search.hosts.isEmpty
+        for await event in search.events() {
             switch event {
             case .progress(let value): progress = value
             case .found(let camera): withAnimation { cameras.append(camera) }
@@ -106,10 +115,10 @@ struct FindCamera: View {
         if !Task.isCancelled { withAnimation { scanning = false } }
     }
 
-    private static let notFoundHelp = "Check that the camera has power and is on the same Wi-Fi as this device. It needs about two minutes to start.\n\nIf it has never joined your Wi-Fi, connect this device to the camera's own Wi-Fi, then search again."
+    private static let notFoundHelp = "Check that the camera has power and is on the same Wi-Fi as this device. It needs about two minutes to start.\n\nIf it has never joined your Wi-Fi, connect this device to the camera's own Wi-Fi."
     #if os(macOS)
-    private static let accessHelp = "Allow Bird Camera in System Settings → Privacy & Security → Local Network, then search again."
+    static let accessHelp = "Allow Bird Camera in System Settings → Privacy & Security → Local Network."
     #else
-    private static let accessHelp = "Allow Local Network for Bird Camera in the Settings app, then search again."
+    static let accessHelp = "Allow Local Network for Bird Camera in the Settings app."
     #endif
 }

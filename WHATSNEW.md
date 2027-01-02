@@ -1,5 +1,13 @@
 # What's new
 
+## 2027-01-02 10:01 · 0.11.1
+- "Camera not found" only appears when the camera really doesn't answer, and no longer after a single slow reply.
+- When you come back to the app, it says it's connecting until the camera has answered, rather than showing how things were before.
+- When the camera can't be reached, the app tells you if it's because Wi-Fi is off or network access isn't allowed.
+- If the camera is slow to start or stop, the app checks what it's really doing.
+- The camera's settings appear by themselves when it comes back, and show the kind of capture that's running.
+- The room left on the SD card is right sooner when there are many videos, and one damaged file no longer hides it.
+
 ## 2027-01-02 06:53 · 0.11.0
 - A short welcome for newcomers: three screens on what the app is for and how the camera works, with birds to play with. See it again with "How Bird Camera Works" in the settings.
 

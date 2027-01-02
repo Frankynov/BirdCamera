@@ -129,7 +129,7 @@ struct PhoneView: View {
         .refreshable { await refresh() }
     }
 
-    private func refresh() async { model.checkNow(); try? await Task.sleep(for: .seconds(1)) }
+    private func refresh() async { await model.refresh() }
 
     private func tile(_ picture: BirdPicture) -> some View {
         PictureTile(picture: picture, isSelected: selecting && model.selection.contains(picture.url),
@@ -159,7 +159,7 @@ struct PhoneView: View {
         VStack(spacing: 8) {
             if let problem = model.problem {
                 ProblemBanner(text: problem)
-            } else if let warning = model.card?.warning {
+            } else if model.link == .online, let warning = model.card?.warning {
                 Button { model.showsSettings = true } label: { ProblemBanner(text: warning) }.buttonStyle(.plain).accessibilityHint("Opens the settings")
             }
             if model.transfers.file != nil {

@@ -71,7 +71,7 @@ struct MacViewer: View {
         }
         guard model.link == .online else { return }
         while !Task.isCancelled {
-            guard let incoming = await model.open(picture) else { cannotCome = true; return }
+            guard let incoming = await model.open(picture) else { cannotCome = model.link == .online; return }
             guard !Task.isCancelled else { return }
             if picture.isVideo { film.open(picture.url, source: VideoSource(incoming), plays: !reduceMotion) }
             while incoming.state == .arriving { do { try await Task.sleep(for: .milliseconds(300)) } catch { return } }
@@ -83,7 +83,8 @@ struct MacViewer: View {
 
     private func arrival(of picture: BirdPicture) -> some View {
         HStack(spacing: 10) {
-            if model.link != .online { Text("The camera can't be reached. The full \(picture.isVideo ? "video" : "photo") comes when it's back.") }
+            if model.link == .connecting { ProgressView().controlSize(.small); Text("Looking for the camera…") }
+            else if model.link == .offline { Text("The camera can't be reached. The full \(picture.isVideo ? "video" : "photo") comes when it's back.") }
             else if cannotCome { Text("The camera can't send this one. This is its small picture.") }
             else if model.transfers.file == picture.remote {
                 Text(model.transfers.sizeText.map { "Downloading, \($0)" } ?? "Downloading…").monospacedDigit()

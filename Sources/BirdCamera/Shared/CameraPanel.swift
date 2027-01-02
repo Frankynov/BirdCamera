@@ -59,7 +59,9 @@ struct CameraPanel<Extra: View>: View {
             } else if model.link == .online {
                 Section { HStack { ProgressView().controlSize(.small); Text("Asking the camera…").foregroundStyle(.secondary) } }
             } else if model.link == .offline {
-                Section { Label("Camera not found. Its other settings appear when it answers.", systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+                Section { Label("\(model.status). The other settings appear when the camera answers.", systemImage: "wifi.exclamationmark").foregroundStyle(.secondary) }
+            } else {
+                Section { HStack { ProgressView().controlSize(.small); Text(model.status).foregroundStyle(.secondary) } }
             }
             CardSection()
             extra
@@ -68,8 +70,11 @@ struct CameraPanel<Extra: View>: View {
         #if os(macOS)
         .frame(width: 380).fixedSize(horizontal: false, vertical: true)
         #endif
-        .onAppear { model.loadSettings() }
+        .task(id: Need(isOnline: model.link == .online, isMissing: model.settings == nil)) { await model.loadSettings() }
     }
+
+    /// Also when the camera comes back while this is open.
+    private struct Need: Equatable { let isOnline, isMissing: Bool }
 
     private func setting<Value>(_ path: WritableKeyPath<CameraSettings, Value>) -> Binding<Value> {
         Binding(get: { (model.settings ?? CameraSettings())[keyPath: path] },

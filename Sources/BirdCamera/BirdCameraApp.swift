@@ -70,7 +70,7 @@ struct CameraCommands: Commands {
             Button("Capture Photos") { model.start(.photo) }.disabled(model.link != .online || model.session?.capture == .photo)
             Button("Capture Videos") { model.start(.video) }.disabled(model.link != .online || model.session?.capture == .video)
             Button("Capture a Timelapse") { model.start(.timelapse) }.disabled(model.link != .online || model.session?.capture == .timelapse)
-            Button("Stop Capture") { model.stop() }.keyboardShortcut(".").disabled(!model.isCapturing)
+            Button("Stop Capture") { model.stop() }.keyboardShortcut(".").disabled(!model.isCapturing || model.link != .online)
             Divider()
             Button("Adjust") { model.preview = nil; model.showsSettings = true }.keyboardShortcut("j").disabled(model.link != .online)
             Divider()

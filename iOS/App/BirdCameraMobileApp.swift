@@ -13,7 +13,7 @@ import SwiftUI
                 .onChange(of: phase, initial: true) {
                     switch phase {
                     case .active:
-                        if hasBegun { model.setVisible(true) } else { hasBegun = true; model.launch() }
+                        if hasBegun { model.becameActive() } else { hasBegun = true; model.launch() }
                     case .background: model.suspend(); CardNotice.scheduleCheck()
                     default: break
                     }

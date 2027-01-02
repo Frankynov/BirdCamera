@@ -10,7 +10,7 @@ struct CardSection: View {
     var body: some View {
         let safe = model.safeToDeleteFromCamera, others = model.onCamera.count - safe.count
         Section {
-            if model.link == .online {
+            if model.link == .online, model.hasListed {
                 LabeledContent("Photos and videos") { Text(summary).monospacedDigit().contentTransition(.numericText()) }
                     .task(id: model.onCamera) { await model.measureCard() }
                 if let card = model.card { CardBar(card: card) }
@@ -27,7 +27,7 @@ struct CardSection: View {
             #endif
             if let left = model.emptying {
                 HStack { ProgressView().controlSize(.small); Text("Deleting, \(left) left…").foregroundStyle(.secondary).monospacedDigit() }
-            } else if model.link == .online {
+            } else if model.link == .online, model.hasListed {
                 Button("Delete Collected Items…", role: .destructive) { confirms = true }
                     .disabled(safe.isEmpty)
                     .confirmationDialog(safe.count == 1 ? "Delete 1 item from the camera?" : "Delete \(safe.count) items from the camera?",

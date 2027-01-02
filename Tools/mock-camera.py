@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """A pretend camera for testing the app without the Pi: mock-camera.py <folder with jpg files> [port] [an mp4 file]
 Capturing adds a picture every 8 seconds. GET /log lists the requests, POST /reboot forgets the capture.
+POST /fail/<what>/<how> spoils the next answers: what is part of an address, how is a code (500) or seconds of silence (s20); /fail/off ends it.
 Like the real one: small previews ready (thumb_…), answers to several requests at once, downloads that can be resumed.
 MBPS=2.6 limits the speed of each large file (0.4 while the real one captures), VIDEOS and PHOTOS say how many there are,
 NEWEST (seconds since 1970) keeps the same names after a restart."""
@@ -17,7 +18,7 @@ if clip: videos.update({now(newest - 86400 * (i % 3) - 700 * i - 300) + ".mp4": 
 fresh = lambda: {"rotation": False, "exposure": {"mode": "auto", "iso": 0, "shutter_speed": 0}, "sensitivity": "default", "timelapse": {"active": False, "interval": 30}}
 settings = fresh()
 state = {"mode": "inactive", "time_started": None}
-log, last = [], [0.0]
+log, last, fail = [], [0.0], {}
 small = os.path.join(tempfile.mkdtemp(), "s.jpg")
 open(small, "wb").write(src[0]); subprocess.run(["sips", "-Z", "320", small], capture_output=True)
 frame = open(small, "rb").read()
@@ -60,6 +61,14 @@ class H(http.server.BaseHTTPRequestHandler):
             last[0] = time.time(); videos[now() + ".mp4"] = clip
         if state["mode"] in ("photo", "timelapse") and time.time() - last[0] > 8:
             last[0] = time.time(); files[now() + ".jpg"] = src[len(log) % len(src)]
+        if p.startswith("/fail/"):
+            _, _, what, *how = p.split("/"); fail.clear()
+            if how: fail[what] = how[0]
+            return self.out(200)
+        for what, how in list(fail.items()):
+            if what in p and p != "/log":
+                if how[0] != "s": return self.out(int(how))
+                time.sleep(float(how[1:]))
         if p == "/log": self.out(200, "\n".join(log).encode())
         elif p == "/reboot": state.update(mode="inactive", time_started=None); settings.update(fresh()); self.out(200)
         elif p == "/api/settings":

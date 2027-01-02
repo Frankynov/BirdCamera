@@ -3,7 +3,7 @@
 #   ./release.sh             builds and prepares everything in dist/, publishes nothing
 #   ./release.sh --publish   publishes what is in dist/: this reaches everyone who has the app
 # Installed copies read appcast.xml from the *latest* release, so every release must carry it.
-# The notes are the newest entry of WHATSNEW.md.
+# The notes are the entries of WHATSNEW.md newer than the last release on GitHub: versions in between may only have gone to TestFlight.
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO=Frankynov/BirdCamera
@@ -24,14 +24,19 @@ fi
 
 [ -z "$(git status --porcelain)" ] || { echo "✗ commit your changes first, so the release matches the code"; exit 1; }
 rm -rf dist; mkdir -p dist
-python3 - "$VERSION" <<'PY'
+LAST=$(gh release view -R "$REPO" --json tagName --jq .tagName)
+python3 - "$VERSION" "${LAST#v}" <<'PY'
 import html, re, sys
-entry = re.split(r"^## ", open("WHATSNEW.md").read(), flags=re.M)[1]
-title, body = entry.split("\n", 1)
-if not title.strip().endswith("· " + sys.argv[1]): sys.exit(f"✗ the newest entry of WHATSNEW.md isn't {sys.argv[1]}")
-parts = re.split(r"^### (.+)\n", body, flags=re.M)
-lines = [l[2:] for text in [parts[0]] + [t for n, t in zip(parts[1::2], parts[2::2]) if n.strip() == "Mac"] for l in text.splitlines() if l.startswith("- ")]
-if not lines: sys.exit("✗ nothing for the Mac in the newest entry of WHATSNEW.md")
+number = lambda v: tuple(map(int, v.split(".")))
+entries = [e.split("\n", 1) for e in re.split(r"^## (?=\d)", open("WHATSNEW.md").read(), flags=re.M)[1:]]
+if not entries[0][0].strip().endswith("· " + sys.argv[1]): sys.exit(f"✗ the newest entry of WHATSNEW.md isn't {sys.argv[1]}")
+lines = []
+for title, body in entries:
+    version = title.split("·")[-1].strip()
+    if number(version) <= number(sys.argv[2]): break
+    parts = re.split(r"^### (.+)\n", body, flags=re.M)
+    lines += [l[2:] for text in [parts[0]] + [t for n, t in zip(parts[1::2], parts[2::2]) if n.strip() == "Mac"] for l in text.splitlines() if l.startswith("- ")]
+if not lines: sys.exit("✗ nothing for the Mac in WHATSNEW.md since the last release")
 open("dist/notes.html", "w").write("<ul>" + "".join(f"<li>{html.escape(l)}</li>" for l in lines) + "</ul>")
 open("dist/notes.md", "w").write("\n".join("- " + l for l in lines) + f"""
 

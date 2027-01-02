@@ -51,6 +51,9 @@ public struct NetworkScan: Sendable {
         }
     }
 
+    /// This device doesn't let the app reach the home network.
+    public func isRefused(_ host: String) async -> Bool { await knock(host) == .notAllowed }
+
     enum Answer: Sendable { case open, closed, notAllowed }
 
     func knock(_ host: String) async -> Answer {

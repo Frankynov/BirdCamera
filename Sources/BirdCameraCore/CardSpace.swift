@@ -35,11 +35,14 @@ public struct CardSpace: Equatable, Sendable {
         if left < 200_000_000 { .full } else if left < min(2_000_000_000, room * 15 / 100) { .low } else { .fine }
     }
 
+    /// Until one of them has been measured: about what the camera makes.
+    static func usual(_ kind: MediaKind) -> Int64 { kind == .videos ? 17_000_000 : 1_000_000 }
+
     /// What these files take up. Those whose size isn't known count as the average of their kind.
     public static func used(by files: [RemoteFile], sizes: [RemoteFile: Int64]) -> Int64 {
         MediaKind.allCases.reduce(0) { total, kind in
             let all = files.filter { $0.kind == kind }, known = all.compactMap { sizes[$0] }
-            return known.isEmpty ? total : total + known.reduce(0, +) * Int64(all.count) / Int64(known.count)
+            return known.isEmpty ? total + Int64(all.count) * usual(kind) : total + known.reduce(0, +) * Int64(all.count) / Int64(known.count)
         }
     }
 }

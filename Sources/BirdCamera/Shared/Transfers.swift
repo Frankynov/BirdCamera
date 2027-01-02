@@ -10,8 +10,8 @@ import SwiftUI
     private(set) var finished = 0
     private(set) var total = 0
     @ObservationIgnored private var heard = Date.distantPast
-    /// Something came in during the last few seconds.
-    var isMoving: Bool { heard.timeIntervalSinceNow > -8 }
+    /// One is on its way, and something of it came in during the last few seconds.
+    var isMoving: Bool { file != nil && heard.timeIntervalSinceNow > -8 }
 
     func update(_ now: Collector.Progress) {
         if file != now.file { file = now.file }

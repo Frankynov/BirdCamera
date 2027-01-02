@@ -19,7 +19,7 @@ struct ContentView: View {
         let shown = shown, isViewing = model.preview != nil
         VStack(spacing: 0) {
             if let problem = model.preview == nil ? model.problem : model.problemInViewer { ProblemBanner(problem: problem); Divider() }
-            else if let warning = model.card?.warning { ProblemBanner(problem: warning, action: "Make Room…") { model.preview = nil; model.showsSettings = true }; Divider() }
+            else if model.link == .online, let warning = model.card?.warning { ProblemBanner(problem: warning, action: "Make Room…") { model.preview = nil; model.showsSettings = true }; Divider() }
             ZStack {
                 VStack(spacing: 0) {
                     if model.isLive { LivePanel(); Divider() }
