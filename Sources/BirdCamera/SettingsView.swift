@@ -37,6 +37,7 @@ struct SettingsView: View {
                 .onChange(of: deleteFromCamera) { if model.link == .online { model.collect() } }
                 CacheRow()
             }
+            Section { WelcomeAgain() }
         }
         .formStyle(.grouped)
         .frame(width: 480).fixedSize(horizontal: false, vertical: true)

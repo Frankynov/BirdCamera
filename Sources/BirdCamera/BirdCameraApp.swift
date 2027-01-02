@@ -19,7 +19,7 @@ import SwiftUI
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Settings.register()
-        model.begin()
+        model.launch()
         _ = AppUpdater.shared
     }
     func applicationDidChangeOcclusionState(_ notification: Notification) {
@@ -62,6 +62,9 @@ struct CameraCommands: Commands {
             Button { model.toggleLive() } label: { Label(model.isLive ? "Hide Live View" : "Show Live View", systemImage: model.isLive ? "eye.slash" : "eye") }
                 .keyboardShortcut("l").disabled(model.link != .online || model.preview != nil)
             Divider()
+        }
+        CommandGroup(before: .help) {
+            Button("How Bird Camera Works") { model.showsWelcome = true }.disabled(model.isWelcoming)
         }
         CommandMenu("Camera") {
             Button("Capture Photos") { model.start(.photo) }.disabled(model.link != .online || model.session?.capture == .photo)

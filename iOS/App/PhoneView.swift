@@ -15,9 +15,10 @@ struct PhoneView: View {
 
     var body: some View {
         ZStack {
-            pictures.accessibilityHidden(model.preview != nil)
+            pictures.accessibilityHidden(model.preview != nil || model.isWelcoming)
             // Over the pictures rather than pushed: what's underneath shows while a finger pulls the picture away.
             if model.preview != nil { PictureViewer(anchors: anchors).transition(.identity) }
+            if model.isWelcoming { Welcome { withAnimation(.easeInOut(duration: 0.35)) { model.endWelcome() } }.transition(.opacity) }
         }
     }
 
@@ -317,6 +318,7 @@ private struct SettingsForm: View {
                     .onSubmit(apply)
                 NavigationLink("Find Camera") { FindCamera(isPage: true) }
             }
+            Section { WelcomeAgain() }
         }
         .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .onAppear { draft = address }

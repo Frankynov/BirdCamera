@@ -43,6 +43,9 @@ struct ContentView: View {
         }
         .onChange(of: layout) { focus = layout == .grid ? .grid : .list }
         .onAppear { focus = layout == .grid ? .grid : .list }
+        .sheet(isPresented: Binding { model.isWelcoming || model.showsWelcome } set: { _ in }) {
+            Welcome(isAgain: !model.isWelcoming) { if model.isWelcoming { model.endWelcome() } else { model.showsWelcome = false } }.interactiveDismissDisabled()
+        }
         .sheet(isPresented: $model.findsCamera) { FindCamera().environment(model) }
         .sheet(isPresented: $model.asksCardSize) { CardSizeQuestion().environment(model) }
         .modifier(CameraDeletion())

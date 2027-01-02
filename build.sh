@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 MODE=${1:-release}
-APP_VERSION="0.10.0"
+APP_VERSION="0.11.0"
 DEPLOYMENT=14.0
 NAME="Bird Camera"; BUNDLE_ID="be.fgilbert.birdcamera"; CONFIG=release
 if [ "$MODE" = debug ]; then NAME="Bird Camera Dev"; BUNDLE_ID="$BUNDLE_ID.dev"; CONFIG=debug; fi

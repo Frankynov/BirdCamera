@@ -70,6 +70,13 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
     var confirmsDeletion: Set<URL> = []
     var showsSettings = false
     var findsCamera = false
+    /// The first start. Nothing is asked of the network before it has been explained.
+    private(set) var isWelcoming = false
+    #if os(macOS)
+    /// Again, from the Help menu.
+    var showsWelcome = false
+    #endif
+    @ObservationIgnored private var hasBegun = false
 
     #if os(macOS)
     @ObservationIgnored weak var undoManager: UndoManager?
@@ -138,7 +145,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         }
     }
 
-    func begin() {
+    private func begin() {
         #if os(macOS)
         Settings.openFolder()
         #endif
@@ -155,6 +162,21 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         tidyOpened()
         reload()
         reconnect()
+    }
+
+    /// At launch.
+    func launch() { if Settings.isNew { isWelcoming = true } else { start() } }
+
+    func endWelcome() {
+        Settings.welcomed = true
+        isWelcoming = false
+        start()
+    }
+
+    private func start() {
+        guard !hasBegun else { return }
+        hasBegun = true
+        begin()
     }
 
     /// After a start or a change of settings.
@@ -625,7 +647,7 @@ extension Image { init(platform image: UIImage) { self.init(uiImage: image) } }
         guard !Settings.askedCardSize else { return }
         Task {
             try? await Task.sleep(for: .seconds(1))
-            guard !Settings.askedCardSize, cardSize == 0, link == .online, !findsCamera, !showsSettings, preview == nil else { return }
+            guard !Settings.askedCardSize, cardSize == 0, link == .online, !isWelcoming, !findsCamera, !showsSettings, preview == nil else { return }
             Settings.askedCardSize = true
             asksCardSize = true
         }
@@ -903,6 +925,16 @@ enum Settings {
     static var freed: Set<String> {
         get { Set(store.stringArray(forKey: "freed") ?? []) }
         set { store.set(Array(newValue), forKey: "freed") }
+    }
+    static var welcomed: Bool {
+        get { store.bool(forKey: "welcomed") }
+        set { store.set(newValue, forKey: "welcomed") }
+    }
+    /// Whoever has used an earlier version has one of these stored, and knows the app.
+    static var isNew: Bool {
+        guard !welcomed else { return false }
+        let stored = Bundle.main.bundleIdentifier.flatMap { store.persistentDomain(forName: $0) } ?? [:]
+        return ["wanted", "askedCardSize", "cardSize", "mode", "camera", "address", "downloadsAll", "savedToPhotos", "removedHere"].allSatisfy { stored[$0] == nil }
     }
     static var resume: Bool { store.bool(forKey: "resume") }
     static var cardSize: Int {

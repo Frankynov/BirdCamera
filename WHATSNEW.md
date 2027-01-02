@@ -1,5 +1,8 @@
 # What's new
 
+## 2027-01-02 06:53 · 0.11.0
+- A short welcome for newcomers: three screens on what the app is for and how the camera works, with birds to play with. See it again with "How Bird Camera Works" in the settings.
+
 ## 2027-01-01 23:30 · 0.10.0
 - Turn off "Download everything automatically" in the settings, and only small pictures come by themselves. Open one to watch it, then keep it or discard it.
 - The settings show how much room the cache takes, and can clear it.
